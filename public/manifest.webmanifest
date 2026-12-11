@@ -1,0 +1,17 @@
+{
+  "name": "VyapaarVoice AI — Kirana & Supplier Platform",
+  "short_name": "VyapaarVoice",
+  "description": "Voice-first AI operations manager for Indian kirana shops and wholesale godowns.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#eef1fb",
+  "theme_color": "#3b6cff",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
