@@ -126,6 +126,7 @@ export interface HealthStatus {
   team: string;
   assistantStatus: 'available' | 'temporarily_unavailable';
   geminiConfigured: boolean;
+  liveWebsocketSupported?: boolean;
   mode: 'live' | 'demo';
   voiceName: string;
   defaultLanguage: string;

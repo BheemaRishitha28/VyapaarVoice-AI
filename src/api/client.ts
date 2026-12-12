@@ -53,6 +53,12 @@ import type {
 const TOKEN_KEY = 'vv_auth_token';
 const OFFLINE_QUEUE_KEY = 'vv_offline_queue';
 
+export const API_BASE = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_URL || '').replace(/\/$/, '');
+
+export function apiUrl(path: string): string {
+  return path.startsWith('http://') || path.startsWith('https://') ? path : `${API_BASE}${path}`;
+}
+
 const GET_CACHE = new Map<string, { ts: number; data: unknown }>();
 const IN_FLIGHT_GET = new Map<string, Promise<unknown>>();
 const GET_CACHE_TTL_MS = 8000;
@@ -108,7 +114,7 @@ export async function flushOfflineQueue(): Promise<number> {
   for (const item of queue) {
     try {
       const token = getAuthToken();
-      const res = await fetch(item.url, {
+      const res = await fetch(apiUrl(item.url), {
         method: item.method,
         headers: {
           'Content-Type': 'application/json',
@@ -159,7 +165,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   const execFetch = async (): Promise<T> => {
-    const res = await fetch(url, {
+    const res = await fetch(apiUrl(url), {
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),

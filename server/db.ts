@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { SEED_BRANDS, SEED_PRODUCTS, SEED_SUPPLIERS } from './seedCatalog.js';
 import { initEcosystemSchema } from './ecosystem.js';
@@ -19,17 +20,25 @@ export function hashSeedPassword(password: string): string {
   return `${salt}:${derived}`;
 }
 
+export const isServerlessRuntime = Boolean(
+  process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.LAMBDA_TASK_ROOT ||
+    (process.env.NETLIFY && process.env.NETLIFY !== 'false' && !process.env.NETLIFY_DEV)
+);
+
 const DATA_DIR = process.env.VYAPAAR_DATA_DIR?.trim()
   ? path.resolve(process.env.VYAPAAR_DATA_DIR.trim())
-  : path.resolve(process.cwd(), 'data');
+  : isServerlessRuntime
+    ? path.join(os.tmpdir(), 'vyapaarvoice-data')
+    : path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-const DB_PATH = path.join(DATA_DIR, 'vyapaarvoice.db');
+export const DB_PATH = path.join(DATA_DIR, 'vyapaarvoice.db');
 export const db = new DatabaseSync(DB_PATH);
 
-db.exec('PRAGMA journal_mode = WAL;');
+db.exec(isServerlessRuntime ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 export function ensureColumn(table: string, column: string, definition: string): void {

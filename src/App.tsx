@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Menu, Settings, Store, User, WifiOff } from 'lucide-react';
-import { api, flushOfflineQueue, getAuthToken, setAuthToken } from './api/client';
+import { api, apiUrl, flushOfflineQueue, getAuthToken, setAuthToken } from './api/client';
 import { FirstOpenLanguageScreen } from './components/FirstOpenLanguageScreen';
 import { GlassBadge, GlassButton, GlassPanel } from './components/GlassUI';
 import { GlobalSearchBar } from './components/GlobalSearchBar';
@@ -250,30 +250,33 @@ const AppShell: React.FC = () => {
     };
   }, [triggerRefresh]);
 
-  // Real-Time SSE subscription across both Shopkeeper & Receiver sessions (+ 5s safety fallback poll)
+  // Real-Time SSE subscription when server supports streaming (+ 5s safety poll)
   useEffect(() => {
     if (!authUser) return;
     const token = getAuthToken();
     if (!token) return;
-    const es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
-    es.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(ev.data) as { type?: string };
-        if (msg.type && msg.type !== 'connected') {
-          triggerRefresh();
+    let es: EventSource | null = null;
+    if (health?.liveWebsocketSupported !== false) {
+      es = new EventSource(apiUrl(`/api/events?token=${encodeURIComponent(token)}`));
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as { type?: string };
+          if (msg.type && msg.type !== 'connected') {
+            triggerRefresh();
+          }
+        } catch {
+          // ignore ping
         }
-      } catch {
-        // ignore ping
-      }
-    };
+      };
+    }
     const poll = window.setInterval(() => {
       if (document.visibilityState === 'visible') triggerRefresh();
     }, 5000);
     return () => {
-      es.close();
+      es?.close();
       window.clearInterval(poll);
     };
-  }, [authUser, triggerRefresh]);
+  }, [authUser, health?.liveWebsocketSupported, triggerRefresh]);
 
   useEffect(() => {
     if (

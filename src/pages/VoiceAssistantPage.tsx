@@ -163,7 +163,7 @@ export const VoiceAssistantPage: React.FC<VoiceAssistantPageProps> = ({
       void onEndLive();
       return;
     }
-    if (health?.assistantStatus === 'available') {
+    if (health?.assistantStatus === 'available' && health?.liveWebsocketSupported !== false) {
       void onStartLive();
     } else {
       handleBrowserSpeechFallback();

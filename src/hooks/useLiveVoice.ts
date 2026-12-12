@@ -106,9 +106,16 @@ export function useLiveVoice(
     audio.warmUp();
     audioRef.current = audio;
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
     const token = getAuthToken();
-    const wsUrl = `${protocol}//${window.location.host}/ws/live${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+    const explicitWs = env.VITE_WS_URL?.trim().replace(/\/$/, '');
+    const apiOrigin = env.VITE_API_URL?.trim().replace(/\/$/, '');
+    const wsBase = explicitWs
+      ? explicitWs
+      : apiOrigin
+        ? apiOrigin.replace(/^http/i, 'ws')
+        : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+    const wsUrl = `${wsBase}/ws/live${token ? `?token=${encodeURIComponent(token)}` : ''}`;
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 

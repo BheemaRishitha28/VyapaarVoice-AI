@@ -33,6 +33,7 @@ import {
   getSetting,
   getSmartReorderList,
   initDatabase,
+  isServerlessRuntime,
   listStockMovements,
   logActivity,
   recordStockMovement,
@@ -93,7 +94,7 @@ import {
 
 initDatabase();
 
-const app = express();
+export const app = express();
 app.use(cors());
 app.use(
   express.json({
@@ -133,9 +134,10 @@ app.get('/api/health', (_req, res) => {
     team: 'VoxNova',
     assistantStatus: configured ? 'available' : 'temporarily_unavailable',
     geminiConfigured: configured,
+    liveWebsocketSupported: !isServerlessRuntime,
     mode: configured ? 'live' : 'demo',
     voiceName: getSetting('voice_name') || 'Aoede',
-    defaultLanguage: getSetting('default_language') || 'te-IN',
+    defaultLanguage: getSetting('default_language') || 'en-IN',
     shopName: getSetting('shop_name') || 'Sri Lakshmi Kirana',
     autonomyMode: getSetting('autonomy_mode') || 'trusted',
     preferences: buildSafeSettings(),
@@ -3342,20 +3344,22 @@ app.post('/api/sales/eod-reconcile', (req, res) => {
   res.status(201).json(out);
 });
 
-const DIST_DIR = path.resolve(process.cwd(), 'dist');
-if (fs.existsSync(DIST_DIR)) {
-  app.use(express.static(DIST_DIR));
-  app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
-    res.sendFile(path.join(DIST_DIR, 'index.html'));
+if (!isServerlessRuntime) {
+  const DIST_DIR = path.resolve(process.cwd(), 'dist');
+  if (fs.existsSync(DIST_DIR)) {
+    app.use(express.static(DIST_DIR));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
+      res.sendFile(path.join(DIST_DIR, 'index.html'));
+    });
+  }
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws/live' });
+  attachLiveVoiceWebSocket(wss);
+
+  const PORT = Number(process.env.PORT || 3001);
+  server.listen(PORT, () => {
+    console.log(`VyapaarVoice AI backend listening on http://localhost:${PORT}`);
   });
 }
-
-const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws/live' });
-attachLiveVoiceWebSocket(wss);
-
-const PORT = Number(process.env.PORT || 3001);
-server.listen(PORT, () => {
-  console.log(`VyapaarVoice AI backend listening on http://localhost:${PORT}`);
-});
