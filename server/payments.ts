@@ -88,7 +88,7 @@ export function listPayments(params: {
 }) {
   let rows = db.prepare(`SELECT * FROM payments ORDER BY created_at DESC LIMIT 200`).all() as unknown as PaymentRecord[];
 
-  if (params.role === 'receiver' && params.supplierId) {
+  if ((params.role === 'receiver' || params.role === 'supplier') && params.supplierId) {
     const sup = db.prepare(`SELECT name FROM suppliers WHERE id = ?`).get(params.supplierId) as { name: string } | undefined;
     const supNameLower = (sup?.name || '').toLowerCase();
     rows = rows.filter(
@@ -163,7 +163,7 @@ export function recordPayment(input: {
     if (!order) {
       return { ok: false, error: `Related order ${prId} not found.` };
     }
-    if (input.role === 'receiver' && input.user?.supplier_id) {
+    if ((input.role === 'receiver' || input.role === 'supplier') && input.user?.supplier_id) {
       const sup = db.prepare(`SELECT name FROM suppliers WHERE id = ?`).get(input.user.supplier_id) as { name: string } | undefined;
       if (order.supplier_id !== input.user.supplier_id && order.supplier_name !== sup?.name) {
         return { ok: false, error: 'You cannot record payments for another supplier.' };
@@ -182,7 +182,7 @@ export function recordPayment(input: {
 
   if (requestedStatus === 'Failed') {
     finalStatus = 'Failed';
-  } else if (isCashAtCounter || (input.role === 'receiver' && (requestedStatus === 'Completed' || requestedStatus === 'Partially Paid' || !requestedStatus))) {
+  } else if (isCashAtCounter || ((input.role === 'receiver' || input.role === 'supplier') && (requestedStatus === 'Completed' || requestedStatus === 'Partially Paid' || !requestedStatus))) {
     verifiedByServer = 1;
     verifiedByRole = input.role;
     if (order && Number(order.total_amount || 0) > 0) {
@@ -208,7 +208,7 @@ export function recordPayment(input: {
     if (s) supId = s.id;
   }
 
-  const shopName = String(input.shop_name || getSetting('shop_name') || 'Sri Lakshmi Kirana & General Store').trim();
+  const shopName = String(input.shop_name || getSetting('shop_name') || 'Sri Lakshmi Kirana').trim();
   const now = new Date().toISOString();
   const id = `TXN-${Math.floor(1000 + Math.random() * 9000)}`;
   const receiptNo = `RCPT-${Date.now().toString().slice(-6)}`;
@@ -283,7 +283,7 @@ export function verifyPaymentStatus(input: {
       error: 'A Failed transaction cannot be marked Completed without verified server/gateway confirmation. Create a new payment attempt instead.',
     };
   }
-  if (input.verifierRole !== 'receiver' && !input.serverVerifiedSource) {
+  if (input.verifierRole !== 'receiver' && input.verifierRole !== 'supplier' && !input.serverVerifiedSource) {
     return {
       ok: false,
       error: 'Only the receiving supplier/godown or verified payment gateway can confirm non-cash settlement.',
@@ -457,11 +457,12 @@ export function getFinancialReport(role: UserRole, supplierId?: string | null) {
     .filter((p) => p.direction === 'shopkeeper_to_supplier')
     .reduce((acc, p) => acc + Number(p.amount || 0), 0);
 
+  const isSellerRole = role === 'receiver' || role === 'supplier';
   const totalCollections = completedPayments
     .filter((p) => p.direction === 'customer_to_shopkeeper')
-    .reduce((acc, p) => acc + Number(p.amount || 0), 0) + (role === 'receiver' ? totalSupplierPayments : 0);
+    .reduce((acc, p) => acc + Number(p.amount || 0), 0) + (isSellerRole ? totalSupplierPayments : 0);
 
-  const ordersScope = role === 'receiver' && supplierId
+  const ordersScope = isSellerRole && supplierId
     ? `WHERE status != 'Cancelled' AND (supplier_id = '${supplierId.replace(/'/g, '')}')`
     : `WHERE status != 'Cancelled'`;
   const orderBalances = db

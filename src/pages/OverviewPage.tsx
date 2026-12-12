@@ -97,6 +97,24 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   );
 
   const priorities: Array<{ id: string; title: string; subtitle: string; tone: 'amber' | 'rose' | 'blue'; actionTab: NavTab; filter?: string }> = [];
+  if (data?.expiringAlerts) {
+    for (const exp of data.expiringAlerts.slice(0, 2)) {
+      const hrs = Number(exp.hours_left ?? 0);
+      const countdown = exp.is_expired
+        ? 'Expired'
+        : hrs < 48
+          ? `Expires in ${hrs}h`
+          : `Expires in ${exp.days_left}d`;
+      priorities.push({
+        id: `exp-${exp.id}`,
+        title: `${exp.brand} ${exp.item_name} (${countdown})`,
+        subtitle: `${exp.expiry_date} ${exp.expiry_time || '18:00'} · ${exp.alert_days_before || 7}d category alert`,
+        tone: exp.is_expired ? 'rose' : 'amber',
+        actionTab: 'inventory',
+        filter: 'expiry_alerts',
+      });
+    }
+  }
   if (data?.lowStockItems) {
     for (const item of data.lowStockItems.slice(0, 2)) {
       priorities.push({
@@ -253,7 +271,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       </div>
 
       {/* Balanced 2-Column Dashboard Grid (Compact on 1280x800, stacks cleanly on mobile) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 16, alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 285px), 1fr))', gap: 16, alignItems: 'start' }}>
         {/* Left Column: Compact Voice Assistant + Quick Actions */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <GlassPanel prism style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>

@@ -52,8 +52,12 @@ export const FindSuppliersPage: React.FC<FindSuppliersPageProps> = ({
   };
 
   useEffect(() => {
-    const t = window.setTimeout(() => load(query), 180);
-    return () => window.clearTimeout(t);
+    if (!query.trim()) {
+      load('');
+      return;
+    }
+    const timer = window.setTimeout(() => load(query), 150);
+    return () => window.clearTimeout(timer);
   }, [query, refreshTick]);
 
   const handleSetPreferred = async (offer: SupplierDiscoverOffer) => {
@@ -146,9 +150,9 @@ export const FindSuppliersPage: React.FC<FindSuppliersPageProps> = ({
       )}
 
       {/* Supplier Directory Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 12 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 250px), 1fr))', gap: 12 }}>
         {suppliers.slice(0, 8).map((s) => (
-          <GlassPanel key={s.id} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <GlassPanel key={s.id} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
               <div>
                 <div style={{ fontWeight: 700, fontSize: 15 }}>{s.name}</div>
@@ -165,11 +169,11 @@ export const FindSuppliersPage: React.FC<FindSuppliersPageProps> = ({
               <Clock size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
               {s.delivery_info || 'Standard dispatch'}
             </div>
-            <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, marginTop: 'auto' }}>
               <a
                 href={`tel:${s.phone}`}
-                className="lg-btn lg-btn-glass"
-                style={{ padding: '6px 12px', fontSize: 12, textDecoration: 'none' }}
+                className="lg-btn lg-btn-glass lg-btn-sm"
+                style={{ textDecoration: 'none' }}
               >
                 <Phone size={13} /> Call
               </a>
@@ -177,13 +181,13 @@ export const FindSuppliersPage: React.FC<FindSuppliersPageProps> = ({
                 href={`https://wa.me/${cleanWaPhone(s.phone)}`}
                 target="_blank"
                 rel="noreferrer"
-                className="lg-btn lg-btn-secondary"
-                style={{ padding: '6px 12px', fontSize: 12, textDecoration: 'none' }}
+                className="lg-btn lg-btn-secondary lg-btn-sm"
+                style={{ textDecoration: 'none' }}
               >
-                <MessageSquare size={13} /> WhatsApp
+                <MessageSquare size={13} /> Chat
               </a>
-              <GlassButton size="sm" variant="glass" onClick={() => setQuery(s.name)}>
-                View Items
+              <GlassButton type="button" size="sm" variant="glass" onClick={() => setQuery(s.name)}>
+                Items
               </GlassButton>
             </div>
           </GlassPanel>

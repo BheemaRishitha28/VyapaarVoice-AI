@@ -5,6 +5,7 @@ import { GlassBadge, GlassButton, GlassPanel, SegmentedTabs } from '../component
 import { useLanguage } from '../context/LanguageContext';
 import type { InventoryItem, NavTab } from '../types';
 import { FindSuppliersPage } from './FindSuppliersPage';
+import { MarketplacePage } from './MarketplacePage';
 import { ReceiversPage } from './ReceiversPage';
 
 interface SuppliersPageProps {
@@ -19,7 +20,7 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
   onNavigate,
 }) => {
   const { t } = useLanguage();
-  const [subTab, setSubTab] = useState<'discover' | 'receivers'>('discover');
+  const [subTab, setSubTab] = useState<'marketplace' | 'discover' | 'receivers'>('marketplace');
   const [showAdd, setShowAdd] = useState(false);
   const [products, setProducts] = useState<InventoryItem[]>([]);
   const [saving, setSaving] = useState(false);
@@ -83,22 +84,21 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
 
   return (
     <div className="page-enter" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <h1 className="lg-page-title">{t('suppliers')}</h1>
-        </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <h1 className="lg-page-title">{t('suppliers')}</h1>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', maxWidth: '100%' }}>
           <SegmentedTabs
             value={subTab}
             onChange={setSubTab}
             options={[
+              { value: 'marketplace', label: t('marketplace') },
               { value: 'discover', label: t('suppliers') },
               { value: 'receivers', label: t('receiver') },
             ]}
           />
           {subTab === 'discover' && (
-            <GlassButton variant="primary" size="sm" onClick={() => setShowAdd((v) => !v)}>
+            <GlassButton type="button" variant="primary" size="sm" onClick={() => setShowAdd((v) => !v)}>
               {showAdd ? <X size={14} /> : <Plus size={14} />} {showAdd ? t('close') : t('addSupplier')}
             </GlassButton>
           )}
@@ -179,7 +179,9 @@ export const SuppliersPage: React.FC<SuppliersPageProps> = ({
         </GlassPanel>
       )}
 
-      {subTab === 'discover' ? (
+      {subTab === 'marketplace' ? (
+        <MarketplacePage embedded refreshTick={refreshTick} onDataChanged={onDataChanged} onNavigate={onNavigate} />
+      ) : subTab === 'discover' ? (
         <FindSuppliersPage embedded refreshTick={refreshTick} onDataChanged={onDataChanged} onNavigate={onNavigate} />
       ) : (
         <ReceiversPage refreshTick={refreshTick} onDataChanged={onDataChanged} />

@@ -24,7 +24,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   onNavigateHome,
   onNavigateLogin,
 }) => {
-  const { t, languages, setLanguage } = useLanguage();
+  const { lang, t, languages, setLanguage } = useLanguage();
   const [step, setStep] = useState<'account' | 'shop'>('account');
   const [role, setRole] = useState<UserRole>('shopkeeper');
   const [displayName, setDisplayName] = useState('');
@@ -33,11 +33,19 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Dedicated Step 2 Shop Onboarding State
+  // Dedicated Step 2 Shop / Business Onboarding State
   const [createdUser, setCreatedUser] = useState<AuthUser | null>(null);
   const [shopName, setShopName] = useState('');
+  const [shopType, setShopType] = useState('Kirana & General Store');
   const [shopAddress, setShopAddress] = useState('');
-  const [selectedLang, setSelectedLang] = useState<SupportedLanguage['code']>('en-IN');
+  const [city, setCity] = useState('Vijayawada');
+  const [district, setDistrict] = useState('NTR District');
+  const [stateName, setStateName] = useState('Andhra Pradesh');
+  const [pinCode, setPinCode] = useState('520001');
+  const [gstin, setGstin] = useState('');
+  const [fssaiLicence, setFssaiLicence] = useState('');
+  const [businessHours, setBusinessHours] = useState('7:00 AM - 9:30 PM');
+  const [selectedLang, setSelectedLang] = useState<SupportedLanguage['code']>(lang as SupportedLanguage['code']);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,11 +60,18 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         password,
         role,
         display_name: displayName.trim() || email.split('@')[0],
-        org_name: role === 'shopkeeper' ? 'My Kirana Store' : 'My Godown',
+        org_name:
+          role === 'shopkeeper'
+            ? shopName.trim() || `${displayName.trim() || 'Sri'} Kirana`
+            : shopName.trim() || `${displayName.trim() || 'Sri'} Wholesale Traders`,
         phone: phone.trim() || undefined,
+        preferred_language: lang,
         remember_me: true,
       });
       setAuthToken(res.token, true);
+      if (role === 'shopkeeper') {
+        try { localStorage.setItem('vv_just_signed_up', '1'); } catch { /* ignore */ }
+      }
       setCreatedUser(res.user);
       setStep('shop');
     } catch (err) {
@@ -68,16 +83,31 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
   const handleFinishOnboarding = async (skip = false) => {
     if (!createdUser) return;
-    if (!skip && (shopName.trim() || shopAddress.trim() || selectedLang !== 'en-IN')) {
+    if (!skip && (shopName.trim() || shopAddress.trim() || city.trim() || selectedLang !== lang)) {
       setLoading(true);
       try {
         await api.updateSettings({
           ...(shopName.trim() ? { shop_name: shopName.trim() } : {}),
-          ...(shopAddress.trim() ? { shop_location: shopAddress.trim() } : {}),
+          ...(shopAddress.trim() ? { shop_location: `${shopAddress.trim()}${city ? `, ${city}` : ''}` } : {}),
           ui_language: selectedLang,
           default_language: selectedLang,
           spoken_language: selectedLang,
         });
+        if (role === 'shopkeeper' && shopName.trim()) {
+          await api.createBranch({
+            branch_name: shopName.trim(),
+            shop_type: shopType,
+            address_line: shopAddress.trim(),
+            city,
+            district,
+            state: stateName,
+            pin_code: pinCode,
+            phone,
+            gstin,
+            fssai_licence: fssaiLicence,
+            business_hours: businessHours,
+          }).catch(() => undefined);
+        }
         await setLanguage(selectedLang as Parameters<typeof setLanguage>[0]);
       } catch {
         // user can always edit in Settings -> Shop Information
@@ -116,7 +146,18 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
           </GlassButton>
         </div>
 
-        <h1 className="lg-page-title">{step === 'account' ? t('register') : role === 'shopkeeper' ? t('shopSetup') : t('godownSetup')}</h1>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <h1 className="lg-page-title">
+            {step === 'account'
+              ? role === 'shopkeeper'
+                ? 'Shop Registration'
+                : t('register')
+              : role === 'shopkeeper'
+                ? t('shopSetup')
+                : t('godownSetup')}
+          </h1>
+          <GlassBadge tone="blue">{step === 'account' ? 'Step 1 / 2' : 'Step 2 / 2'}</GlassBadge>
+        </div>
 
         {error && <GlassBadge tone="rose">{error}</GlassBadge>}
 
@@ -124,10 +165,10 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
               <GlassButton type="button" size="sm" variant={role === 'shopkeeper' ? 'primary' : 'glass'} onClick={() => setRole('shopkeeper')}>
-                <Store size={14} /> {t('shopkeeper')}
+                <Store size={13} /> {t('shopkeeper')}
               </GlassButton>
-              <GlassButton type="button" size="sm" variant={role === 'receiver' ? 'primary' : 'glass'} onClick={() => setRole('receiver')}>
-                <Truck size={14} /> {t('receiver')}
+              <GlassButton type="button" size="sm" variant={role === 'supplier' ? 'primary' : 'glass'} onClick={() => setRole('supplier')}>
+                <Truck size={13} /> Supplier
               </GlassButton>
             </div>
 
@@ -138,7 +179,20 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
               </div>
 
               <div>
-                <label style={{ fontSize: 12.5, fontWeight: 600, display: 'block', marginBottom: 4 }}>Email *</label>
+                <label style={{ fontSize: 12.5, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                  {role === 'shopkeeper' ? 'Shop Name *' : 'Business / Godown Name *'}
+                </label>
+                <input
+                  className="lg-input"
+                  required
+                  placeholder={role === 'shopkeeper' ? 'e.g. Sri Lakshmi Kirana' : 'e.g. Sri Traders Godown'}
+                  value={shopName}
+                  onChange={(e) => setShopName(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: 12.5, fontWeight: 600, display: 'block', marginBottom: 4 }}>{t('emailLabel')} *</label>
                 <input type="email" className="lg-input" required placeholder="email@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
               </div>
 
@@ -155,7 +209,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                     className="lg-input"
                     required
                     minLength={6}
-                    placeholder="Minimum 6 characters"
+                    placeholder={t('minPasswordHint')}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     style={{ paddingRight: 42 }}
@@ -225,6 +279,23 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 onChange={(e) => setShopAddress(e.target.value)}
               />
             </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+              <input className="lg-input" placeholder="City / Town" value={city} onChange={(e) => setCity(e.target.value)} />
+              <input className="lg-input" placeholder="PIN Code" value={pinCode} onChange={(e) => setPinCode(e.target.value)} />
+              <input className="lg-input" placeholder="District" value={district} onChange={(e) => setDistrict(e.target.value)} />
+              <input className="lg-input" placeholder="State" value={stateName} onChange={(e) => setStateName(e.target.value)} />
+              <input className="lg-input" placeholder="GSTIN (Optional)" value={gstin} onChange={(e) => setGstin(e.target.value)} />
+              <input className="lg-input" placeholder="FSSAI (Optional)" value={fssaiLicence} onChange={(e) => setFssaiLicence(e.target.value)} />
+            </div>
+
+            {role === 'shopkeeper' ? (
+              <input className="lg-input" placeholder="Shop Type (e.g. Kirana & General Store)" value={shopType} onChange={(e) => setShopType(e.target.value)} />
+            ) : (
+              <input className="lg-input" placeholder="Business Type (Contractor / Wholesaler / Distributor)" value={shopType} onChange={(e) => setShopType(e.target.value)} />
+            )}
+
+            <input className="lg-input" placeholder="Operating Hours" value={businessHours} onChange={(e) => setBusinessHours(e.target.value)} />
 
             <div>
               <label style={{ fontSize: 12.5, fontWeight: 600, display: 'block', marginBottom: 4 }}>{t('languageSetting')}</label>

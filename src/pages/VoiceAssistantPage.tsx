@@ -144,7 +144,7 @@ export const VoiceAssistantPage: React.FC<VoiceAssistantPageProps> = ({
       return;
     }
     const rec = new SR();
-    rec.lang = currentLangCode || 'te-IN';
+    rec.lang = currentLangCode || 'en-IN';
     rec.interimResults = false;
     setSpeechListening(true);
     rec.onresult = (ev) => {
@@ -191,7 +191,7 @@ export const VoiceAssistantPage: React.FC<VoiceAssistantPageProps> = ({
     }
   }, [activeRequest?.id, activeRequest?.quantity]);
 
-  const currentLangCode = preferences?.default_language || detectedLanguage || 'te-IN';
+  const currentLangCode = preferences?.ui_language || preferences?.default_language || detectedLanguage || 'en-IN';
   const currentLangObj = languages.find((l) => l.code === currentLangCode);
   const detectedLangObj = languages.find((l) => l.code === detectedLanguage);
   const isLiveRunning = connected || voiceState === 'connecting';
@@ -309,7 +309,7 @@ export const VoiceAssistantPage: React.FC<VoiceAssistantPageProps> = ({
       )}
 
       {/* Main Two-Column Voice Stage */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 20, alignItems: 'stretch' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: 16, alignItems: 'stretch' }}>
         <GlassPanel
           prism
           style={{

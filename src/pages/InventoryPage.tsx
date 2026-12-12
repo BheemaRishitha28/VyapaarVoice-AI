@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   Check,
+  Clock,
   Download,
   Edit3,
   ExternalLink,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { BarcodeCameraModal } from '../components/BarcodeCameraModal';
 import { GlassBadge, GlassButton, GlassPanel, SegmentedTabs, SkeletonBlock } from '../components/GlassUI';
 import { useLanguage } from '../context/LanguageContext';
 import type {
@@ -26,6 +28,8 @@ import type {
   NavTab,
   ParsedImportRow,
   PricingInsightRow,
+  ProductBatchRecord,
+  BatchSummary,
   StockMovementRecord,
   SupplierCompareResult,
   SupplierRecord,
@@ -48,18 +52,27 @@ Maggi,2-Minute Masala Noodles,Masala,70 g,packets,Instant & Packaged Foods,50,20
 
 type AddMethod = 'manual' | 'voice' | 'camera' | 'csv';
 
-interface BarcodeDetectorLike {
-  detect: (source: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
-}
-
 export const InventoryPage: React.FC<InventoryPageProps> = ({
   refreshTick,
   initialStatusFilter,
   onDataChanged,
   onNavigate,
 }) => {
-  const { t, tc, formatINR } = useLanguage();
-  const [subTab, setSubTab] = useState<'catalogue' | 'pricing' | 'fssai' | 'import' | 'movements'>('catalogue');
+  const { lang, t, tc, formatINR } = useLanguage();
+  const [subTab, setSubTab] = useState<'catalogue' | 'expiry' | 'movements' | 'pricing' | 'fssai' | 'import'>(
+    initialStatusFilter === 'expiry_alerts' ? 'expiry' : 'catalogue'
+  );
+  const [batches, setBatches] = useState<ProductBatchRecord[]>([]);
+  const [batchSummary, setBatchSummary] = useState<BatchSummary | null>(null);
+  const [batchFilter, setBatchFilter] = useState(initialStatusFilter === 'expiry_alerts' ? 'alert_now' : 'all');
+  const [newBatchInvId, setNewBatchInvId] = useState('');
+  const [newBatchNum, setNewBatchNum] = useState('');
+  const [newBatchQty, setNewBatchQty] = useState('10');
+  const [newBatchExp, setNewBatchExp] = useState('');
+  const [newBatchExpTime, setNewBatchExpTime] = useState('18:00');
+  const [editingRuleKey, setEditingRuleKey] = useState<string | null>(null);
+  const [ruleDaysDraft, setRuleDaysDraft] = useState('7');
+  const [topScannerOpen, setTopScannerOpen] = useState(false);
   const [movementsRows, setMovementsRows] = useState<StockMovementRecord[]>([]);
   const [movementsLoading, setMovementsLoading] = useState(false);
   const [pricingRows, setPricingRows] = useState<PricingInsightRow[]>([]);
@@ -104,6 +117,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   const [newImageUrl, setNewImageUrl] = useState('');
   const [newBatch, setNewBatch] = useState('');
   const [newExpiry, setNewExpiry] = useState('');
+  const [newExpiryTime, setNewExpiryTime] = useState('18:00');
   const [savingProduct, setSavingProduct] = useState(false);
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
 
@@ -116,10 +130,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   // Camera Input & Optional Barcode Scanner state
   const [cameraBusy, setCameraBusy] = useState(false);
   const [cameraNotice, setCameraNotice] = useState<string | null>(null);
-  const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
   const [barcodeMessage, setBarcodeMessage] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -144,16 +155,6 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
     summary: { total: number; inserts: number; updates: number; errors: number };
   } | null>(null);
 
-  const stopCameraStream = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setBarcodeScannerOpen(false);
-  };
-
-  useEffect(() => () => stopCameraStream(), []);
-
   const loadData = async () => {
     setLoading(true);
     try {
@@ -165,6 +166,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
       setItems(invRes.items);
       setCategories(invRes.categories);
       setBrandsList(invRes.brands);
+      if (!newBatchInvId && invRes.items[0]) setNewBatchInvId(invRes.items[0].id);
       setTotalCount(invRes.totalCatalogCount);
       setSuppliers(supRes.suppliers);
       setBrandRecords(brRes.brands);
@@ -181,7 +183,10 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   };
 
   useEffect(() => {
-    if (initialStatusFilter) {
+    if (initialStatusFilter === 'expiry_alerts') {
+      setSubTab('expiry');
+      setBatchFilter('alert_now');
+    } else if (initialStatusFilter) {
       setStatusFilter(initialStatusFilter);
       setPage(1);
     }
@@ -203,6 +208,14 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
         })
         .catch(() => undefined)
         .finally(() => setPricingLoading(false));
+    } else if (subTab === 'expiry') {
+      api
+        .batches(batchFilter)
+        .then((res) => {
+          setBatches(res.batches);
+          setBatchSummary(res.summary);
+        })
+        .catch(() => undefined);
     } else if (subTab === 'movements') {
       setMovementsLoading(true);
       api
@@ -211,7 +224,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
         .catch(() => undefined)
         .finally(() => setMovementsLoading(false));
     }
-  }, [subTab, refreshTick]);
+  }, [subTab, batchFilter, refreshTick]);
 
   const sortedItems = [...items].sort((a, b) => {
     if (sortBy === 'name') return a.name.localeCompare(b.name);
@@ -250,11 +263,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
     setNewImageUrl('');
     setNewBatch('');
     setNewExpiry('');
+    setNewExpiryTime('18:00');
     setDuplicateWarning(null);
     setVoicePreviewReady(false);
     setCameraNotice(null);
     setBarcodeMessage(null);
-    stopCameraStream();
   };
 
   const handleSaveProduct = async (e?: React.FormEvent, allowDuplicate = false) => {
@@ -304,6 +317,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
         image_url: newImageUrl || '',
         batch_number: newBatch.trim(),
         expiry_date: newExpiry.trim(),
+        expiry_time: newExpiryTime.trim() || '18:00',
         allow_duplicate: allowDuplicate,
       });
       setFeedback(`Added "${res.item.brand} ${res.item.name}" (${res.item.quantity} ${res.item.unit}) to inventory.`);
@@ -371,7 +385,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
       return;
     }
     const rec = new SR();
-    rec.lang = 'en-IN';
+    rec.lang = lang || 'en-IN';
     setVoiceListening(true);
     rec.onresult = (ev) => {
       const spokenText = ev.results?.[0]?.[0]?.transcript || '';
@@ -423,7 +437,6 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
       const res = await api.inventory({ barcode: trimmed });
       if (res.items.length > 0) {
         const match = res.items[0];
-        stopCameraStream();
         setShowAdd(false);
         setSearch(match.barcode || match.name);
         setFeedback(`Found existing product for barcode ${trimmed}: ${match.brand} ${match.name}.`);
@@ -432,51 +445,6 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
       }
     } catch {
       // ignore
-    }
-  };
-
-  const handleOpenOptionalBarcodeCamera = async () => {
-    setBarcodeMessage(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setBarcodeMessage('Camera unavailable on this browser — type the barcode number manually below.');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      streamRef.current = stream;
-      setBarcodeScannerOpen(true);
-      window.setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play();
-        }
-      }, 60);
-
-      const bdClass = (window as unknown as { BarcodeDetector?: new (opts: { formats: string[] }) => BarcodeDetectorLike }).BarcodeDetector;
-      if (!bdClass) {
-        setBarcodeMessage('Camera preview open, but live BarcodeDetector is unsupported here — type digits manually.');
-        return;
-      }
-      const detector = new bdClass({ formats: ['ean_13', 'ean_8', 'upc_a', 'code_128'] });
-      const tick = async () => {
-        if (!streamRef.current || !videoRef.current) return;
-        try {
-          const hits = await detector.detect(videoRef.current);
-          if (hits?.[0]?.rawValue) {
-            const code = hits[0].rawValue;
-            setNewBarcode(code);
-            stopCameraStream();
-            void handleBarcodeLookup(code);
-            return;
-          }
-        } catch {
-          // continue scanning
-        }
-        if (streamRef.current) window.setTimeout(() => void tick(), 400);
-      };
-      window.setTimeout(() => void tick(), 500);
-    } catch {
-      setBarcodeMessage('Camera permission denied or unavailable — enter barcode manually instead.');
     }
   };
 
@@ -608,6 +576,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
             }}
             options={[
               { value: 'catalogue', label: t('products') },
+              { value: 'expiry', label: t('expiryManagement') },
               { value: 'movements', label: t('stockMovements') },
               { value: 'pricing', label: t('pricingProfit') },
               { value: 'import', label: t('importProducts') },
@@ -616,6 +585,24 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
           />
           {subTab === 'catalogue' && (
             <>
+              <GlassButton
+                size="sm"
+                variant="secondary"
+                onClick={() => setTopScannerOpen(true)}
+              >
+                <ScanLine size={14} /> Scan Barcode
+              </GlassButton>
+              <GlassButton
+                size="sm"
+                variant="glass"
+                onClick={() => {
+                  setAddMethod('voice');
+                  setShowAdd(true);
+                  window.setTimeout(() => startVoiceDictation(), 120);
+                }}
+              >
+                <Mic size={14} /> Voice Entry
+              </GlassButton>
               <GlassButton size="sm" variant="glass" onClick={handleExportCsv}>
                 <Download size={14} /> {t('exportCsv')}
               </GlassButton>
@@ -744,17 +731,6 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                 </div>
               )}
 
-              {/* Optional Barcode Camera Viewfinder (ONLY when user clicks Scan Barcode) */}
-              {barcodeScannerOpen && (
-                <div className="lg-subpanel" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong style={{ fontSize: 13 }}>Point rear camera at product barcode</strong>
-                    <GlassButton type="button" size="sm" variant="glass" onClick={stopCameraStream}>Close Camera</GlassButton>
-                  </div>
-                  <video ref={videoRef} playsInline muted style={{ width: '100%', maxHeight: 200, borderRadius: 12, background: '#0f172a' }} />
-                </div>
-              )}
-
               {duplicateWarning && (
                 <div className="lg-subpanel" style={{ padding: 12, border: '1px solid var(--warning-amber)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                   <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--metric-amber)' }}>{duplicateWarning}</span>
@@ -857,8 +833,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                         type="button"
                         size="sm"
                         variant="glass"
-                        title="Scan Barcode (Optional)"
-                        onClick={() => void handleOpenOptionalBarcodeCamera()}
+                        title="Scan Barcode (Camera)"
+                        onClick={() => setTopScannerOpen(true)}
                       >
                         <ScanLine size={14} /> Scan
                       </GlassButton>
@@ -869,6 +845,18 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
                       )}
                     </div>
                     {barcodeMessage && <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>{barcodeMessage}</div>}
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Batch No.</label>
+                    <input className="lg-input" placeholder="e.g. MILK-26A" value={newBatch} onChange={(e) => setNewBatch(e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>{t('expiryDate')}</label>
+                    <input type="date" className="lg-input" value={newExpiry} onChange={(e) => setNewExpiry(e.target.value)} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Expiry Time</label>
+                    <input type="time" className="lg-input" value={newExpiryTime} onChange={(e) => setNewExpiryTime(e.target.value)} />
                   </div>
                 </div>
 
@@ -1492,6 +1480,208 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
         </GlassPanel>
       )}
 
+      {/* SUBTAB 2: BATCH-WISE EXPIRY & CATEGORY LEAD-TIME ALERTS */}
+      {subTab === 'expiry' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: 10 }}>
+            {[
+              { id: 'alert_now', label: 'Category Alert Now', val: batchSummary?.alertingNowCount ?? 0, tone: 'var(--danger-rose)' },
+              { id: 'expired', label: t('expiredStock'), val: batchSummary?.expiredCount ?? 0, tone: 'var(--danger-rose)' },
+              { id: 'expiring_1', label: '1d', val: batchSummary?.within1Day ?? 0, tone: 'var(--danger-rose)' },
+              { id: 'expiring_3', label: '3d', val: batchSummary?.within3Days ?? 0, tone: 'var(--warning-amber)' },
+              { id: 'expiring_7', label: '7d', val: batchSummary?.within7Days ?? 0, tone: 'var(--warning-amber)' },
+              { id: 'expiring_15', label: '15d', val: batchSummary?.within15Days ?? 0, tone: 'var(--primary-blue)' },
+              { id: 'expiring_30', label: '30d', val: batchSummary?.within30Days ?? 0, tone: 'var(--metric-emerald)' },
+            ].map((c) => (
+              <GlassPanel
+                key={c.id}
+                role="button"
+                tabIndex={0}
+                className="lg-card-clickable"
+                onClick={() => setBatchFilter((prev) => (prev === c.id ? 'all' : c.id))}
+                style={{ padding: 14, borderColor: batchFilter === c.id ? 'var(--primary-blue)' : undefined }}
+              >
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{c.label}</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: c.tone }}>{c.val}</div>
+              </GlassPanel>
+            ))}
+          </div>
+
+          {/* Category-Based Early Alert Rules (Milk: 2d, Soaps: 10d, etc.) */}
+          {batchSummary?.rules && batchSummary.rules.length > 0 && (
+            <GlassPanel style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Clock size={16} color="var(--primary-blue)" />
+                <strong style={{ fontSize: 13.5 }}>Early Alert Window by Category (days before expiry)</strong>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {batchSummary.rules.map((r) => (
+                  <div
+                    key={r.category_key}
+                    className="lg-subpanel"
+                    style={{ padding: '6px 10px', display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}
+                  >
+                    <span>{r.label}:</span>
+                    {editingRuleKey === r.category_key ? (
+                      <>
+                        <input
+                          type="number"
+                          min={1}
+                          max={90}
+                          className="lg-input"
+                          style={{ width: 62, minHeight: 30, padding: '3px 8px', fontSize: 12.5 }}
+                          value={ruleDaysDraft}
+                          onChange={(e) => setRuleDaysDraft(e.target.value)}
+                        />
+                        <GlassButton
+                          size="sm"
+                          variant="primary"
+                          onClick={async () => {
+                            await api.updateExpiryRule({
+                              category_key: r.category_key,
+                              alert_days_before: Math.max(1, Number(ruleDaysDraft || 1)),
+                            });
+                            setEditingRuleKey(null);
+                            const fresh = await api.batches(batchFilter);
+                            setBatches(fresh.batches);
+                            setBatchSummary(fresh.summary);
+                            onDataChanged();
+                          }}
+                        >
+                          Save
+                        </GlassButton>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingRuleKey(r.category_key);
+                          setRuleDaysDraft(String(r.alert_days_before));
+                        }}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--primary-blue)',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          fontSize: 12.5,
+                        }}
+                      >
+                        {r.alert_days_before}d prior ✎
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </GlassPanel>
+          )}
+
+          <GlassPanel style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h2 className="lg-section-title">{t('expiryManagement')}</h2>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <GlassBadge tone="amber">{formatINR(batchSummary?.totalValueAtRisk ?? 0)}</GlassBadge>
+                {batchFilter !== 'all' && (
+                  <GlassButton size="sm" variant="glass" onClick={() => setBatchFilter('all')}>{t('all')}</GlassButton>
+                )}
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newBatchInvId || !newBatchNum.trim() || !newBatchExp) return;
+                await api.addBatch({
+                  inventory_id: newBatchInvId,
+                  batch_number: newBatchNum.trim(),
+                  quantity: Number(newBatchQty || 1),
+                  expiry_date: newBatchExp,
+                  expiry_time: newBatchExpTime || '18:00',
+                });
+                setNewBatchNum('');
+                const fresh = await api.batches(batchFilter);
+                setBatches(fresh.batches);
+                setBatchSummary(fresh.summary);
+                onDataChanged();
+              }}
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8, alignItems: 'end' }}
+            >
+              <select className="lg-select" value={newBatchInvId} onChange={(e) => setNewBatchInvId(e.target.value)}>
+                {items.slice(0, 80).map((it) => <option key={it.id} value={it.id}>{it.brand} {it.name}</option>)}
+              </select>
+              <input className="lg-input" required placeholder="Batch No." value={newBatchNum} onChange={(e) => setNewBatchNum(e.target.value)} />
+              <input type="number" min={1} className="lg-input" required value={newBatchQty} onChange={(e) => setNewBatchQty(e.target.value)} />
+              <input type="date" aria-label={t('expiryDate')} className="lg-input" required value={newBatchExp} onChange={(e) => setNewBatchExp(e.target.value)} />
+              <input type="time" aria-label="Expiry time" className="lg-input" value={newBatchExpTime} onChange={(e) => setNewBatchExpTime(e.target.value)} />
+              <GlassButton type="submit" size="sm" variant="primary"><Plus size={14} /> {t('addStock')}</GlassButton>
+            </form>
+
+            <div style={{ overflowX: 'auto' }}>
+              <table className="lg-table lg-table-responsive">
+                <thead>
+                  <tr>
+                    <th>{t('productName')}</th>
+                    <th>Batch</th>
+                    <th>Expires At</th>
+                    <th>{t('quantity')}</th>
+                    <th>Alert Window</th>
+                    <th style={{ textAlign: 'right' }}>{t('actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {batches.map((b) => (
+                    <tr key={b.id}>
+                      <td>
+                        <strong>{b.brand} {b.item_name}</strong>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{b.category_rule_label || tc(b.category)}</div>
+                      </td>
+                      <td className="mono">{b.batch_number}</td>
+                      <td>
+                        <div className="mono" style={{ fontWeight: 600 }}>
+                          {b.expiry_date} · {b.expiry_time || '18:00'}
+                        </div>
+                        {b.hours_left != null && (
+                          <div style={{ fontSize: 11.5, color: b.is_expired ? 'var(--danger-rose)' : b.is_within_alert_window ? 'var(--warning-amber)' : 'var(--text-muted)' }}>
+                            {b.hours_left <= 0
+                              ? `Expired ${Math.abs(b.days_left ?? 0)}d ago`
+                              : b.hours_left < 48
+                                ? `In ${b.hours_left}h`
+                                : `In ${b.days_left}d`}
+                          </div>
+                        )}
+                      </td>
+                      <td>{b.remaining_qty} / {b.quantity} {b.unit}</td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                          <GlassBadge tone={b.is_expired || b.status === 'expired' ? 'rose' : b.is_within_alert_window ? 'amber' : b.status === 'clearance' ? 'amber' : 'emerald'}>
+                            {b.is_expired ? 'Expired' : b.is_within_alert_window ? 'Alert Active' : b.status}
+                          </GlassBadge>
+                          {b.alert_days_before != null && (
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              Rule: {b.alert_days_before}d prior
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          <GlassButton size="sm" variant="glass" onClick={() => void api.batchAction(b.id, 'clearance').then(() => onDataChanged())}>
+                            Clearance
+                          </GlassButton>
+                          <GlassButton size="sm" variant="danger" onClick={() => void api.batchAction(b.id, 'expired').then(() => onDataChanged())}>
+                            {t('expiredGoods')}
+                          </GlassButton>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </GlassPanel>
+        </div>
+      )}
+
       {/* SUBTAB 5: STOCK MOVEMENT LEDGER */}
       {subTab === 'movements' && (
         <GlassPanel style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1546,6 +1736,60 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
           )}
         </GlassPanel>
       )}
+
+      <BarcodeCameraModal
+        open={topScannerOpen}
+        title="Scan Product Barcode (Camera)"
+        onClose={() => setTopScannerOpen(false)}
+        onBarcodeDetected={async (code, snap, suggestion) => {
+          setTopScannerOpen(false);
+          const resolvedCode = (code || suggestion?.barcode || '').trim();
+          if (resolvedCode) {
+            try {
+              const res = await api.inventory({ barcode: resolvedCode });
+              if (res.items.length > 0) {
+                const match = res.items[0];
+                setSearch(match.barcode || match.name);
+                setFeedback(`Scanned ${resolvedCode}: Found ${match.brand} ${match.name} (Stock: ${match.quantity} ${match.unit}). Click Edit to update stock or Expiry tab to log batch.`);
+                return;
+              }
+            } catch {
+              // continue to add flow
+            }
+            setNewBarcode(resolvedCode);
+            setBarcodeMessage(`Scanned barcode ${resolvedCode} — enter product details and expiry below to save.`);
+          }
+          if (suggestion) {
+            if (suggestion.name) setNewName(suggestion.name);
+            if (suggestion.brand) setNewBrand(suggestion.brand);
+            if (suggestion.category) setNewCategory(suggestion.category);
+            if (suggestion.pack_size) setNewPackSize(suggestion.pack_size);
+            if (suggestion.unit) setNewUnit(suggestion.unit);
+          }
+          if (snap) {
+            setNewImageUrl(snap);
+            if (!suggestion) {
+              try {
+                const analysis = await api.analyzeProductImage(snap, 'image/jpeg');
+                if (analysis.suggestion) {
+                  if (analysis.suggestion.barcode && !resolvedCode) setNewBarcode(analysis.suggestion.barcode);
+                  if (analysis.suggestion.name) setNewName(analysis.suggestion.name);
+                  if (analysis.suggestion.brand) setNewBrand(analysis.suggestion.brand);
+                  if (analysis.suggestion.category) setNewCategory(analysis.suggestion.category);
+                  if (analysis.suggestion.pack_size) setNewPackSize(analysis.suggestion.pack_size);
+                  if (analysis.suggestion.unit) setNewUnit(analysis.suggestion.unit);
+                }
+                setCameraNotice(analysis.message);
+              } catch {
+                // ignore optional analysis error
+              }
+            }
+          }
+          setSubTab('catalogue');
+          setAddMethod('manual');
+          setShowAdd(true);
+        }}
+      />
     </div>
   );
 };

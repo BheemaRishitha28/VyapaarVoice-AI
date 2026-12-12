@@ -290,7 +290,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
   const SECTION_TITLE: Record<SettingsSectionId, string> = {
     personal: t('personalInfo'),
-    shop: authRole === 'receiver' ? t('godownInfo') : t('shopInfo'),
+    shop: authRole !== 'shopkeeper' ? t('godownInfo') : t('shopInfo'),
     password: t('passwordSecurity'),
     security: 'Security & Data Export',
     language: t('languageSetting'),
@@ -706,14 +706,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}>
-              {t('upiId')} ({authRole === 'receiver' ? t('receiver') : t('shopkeeper')})
+              {t('upiId')} ({authRole === 'supplier' ? t('contractor') : authRole === 'receiver' ? t('receiver') : t('shopkeeper')})
             </label>
             <input
               className="lg-input"
-              value={authRole === 'receiver' ? ((s as unknown as Record<string, string>).receiver_upi_id || 'sritraders@upi') : ((s as unknown as Record<string, string>).store_upi_id || 'srilakshmikirana@upi')}
+              value={authRole !== 'shopkeeper' ? ((s as unknown as Record<string, string>).receiver_upi_id || 'sritraders@upi') : ((s as unknown as Record<string, string>).store_upi_id || 'srilakshmikirana@upi')}
               onChange={(e) =>
                 applyImmediatePatch(
-                  { [authRole === 'receiver' ? 'receiver_upi_id' : 'store_upi_id']: e.target.value } as Partial<AppPreferences>,
+                  { [authRole !== 'shopkeeper' ? 'receiver_upi_id' : 'store_upi_id']: e.target.value } as Partial<AppPreferences>,
                   'UPI ID updated.'
                 )
               }

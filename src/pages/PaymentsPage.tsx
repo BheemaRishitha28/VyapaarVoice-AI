@@ -38,6 +38,7 @@ const STATUS_TONE: Record<string, 'neutral' | 'emerald' | 'amber' | 'rose' | 'cy
 
 export const PaymentsPage: React.FC<PaymentsPageProps> = ({ role, refreshTick, onDataChanged }) => {
   const { t, formatINR } = useLanguage();
+  const isSeller = role === 'receiver' || role === 'supplier';
   const [subTab, setSubTab] = useState<'transactions' | 'reports'>('transactions');
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [summary, setSummary] = useState<FinancialSummary | null>(null);
@@ -86,7 +87,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({ role, refreshTick, o
       const [payRes, sumRes, ordRes] = await Promise.all([
         api.payments({ status: statusFilter, method: methodFilter, search, dateFrom }),
         api.paymentSummary(),
-        role === 'receiver' ? api.receiverOrders('all', 'all') : api.purchases('all'),
+        isSeller ? api.receiverOrders('all', 'all') : api.purchases('all'),
       ]);
       setPayments(payRes.payments);
       setGatewayInfo(payRes.gateway);
@@ -120,7 +121,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({ role, refreshTick, o
         supplier_name: chosenOrder?.supplier_name || supplierName,
         amount: amt,
         payment_method: methodInput,
-        status: methodInput === 'Cash' || role === 'receiver' ? 'Completed' : 'Pending',
+        status: methodInput === 'Cash' || isSeller ? 'Completed' : 'Pending',
         reference_number: refInput.trim() || undefined,
         idempotency_key: `UI-${role}-${Date.now()}-${amt}`,
         notes: notesInput.trim() || undefined,
@@ -196,10 +197,10 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({ role, refreshTick, o
       <div className="kpi-grid-4">
         <GlassPanel style={{ padding: 16 }}>
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            {role === 'receiver' ? t('totalCollections') : t('supplierPayments')}
+            {isSeller ? t('totalCollections') : t('supplierPayments')}
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--metric-emerald)' }}>
-            {formatINR(role === 'receiver' ? (summary?.totalCollections ?? 0) : (summary?.totalSupplierPayments ?? 0))}
+            {formatINR(isSeller ? (summary?.totalCollections ?? 0) : (summary?.totalSupplierPayments ?? 0))}
           </div>
         </GlassPanel>
 
@@ -279,7 +280,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({ role, refreshTick, o
                       <tr>
                         <th>{t('transactionId')}</th>
                         <th>{t('orders')}</th>
-                        <th>{role === 'receiver' ? t('shopkeeper') : t('supplier')}</th>
+                        <th>{isSeller ? t('shopkeeper') : t('supplier')}</th>
                         <th>{t('paymentMethod')}</th>
                         <th>{t('referenceNumber')}</th>
                         <th>{t('status')}</th>
@@ -297,7 +298,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({ role, refreshTick, o
                             </div>
                           </td>
                           <td className="mono">{p.purchase_request_id || '—'}</td>
-                          <td>{role === 'receiver' ? p.shop_name : p.supplier_name}</td>
+                          <td>{isSeller ? p.shop_name : p.supplier_name}</td>
                           <td>{p.payment_method}</td>
                           <td className="mono" style={{ fontSize: 12 }}>{p.reference_number || '—'}</td>
                           <td>
@@ -311,7 +312,7 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({ role, refreshTick, o
                               <GlassButton size="sm" variant="glass" onClick={() => setReceiptPayment(p)}>
                                 <Printer size={13} /> {t('receipt')}
                               </GlassButton>
-                              {role === 'receiver' && p.status === 'Pending' && (
+                              {isSeller && p.status === 'Pending' && (
                                 <>
                                   <GlassButton size="sm" variant="primary" onClick={() => void handleVerify(p, 'Completed')}>
                                     <ShieldCheck size={13} /> {t('verifyPayment')}
@@ -339,13 +340,13 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({ role, refreshTick, o
                       </div>
                       <div style={{ fontSize: 14, fontWeight: 700 }}>{formatINR(p.amount)} · {p.payment_method}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                        {role === 'receiver' ? p.shop_name : p.supplier_name} · {p.purchase_request_id || t('directPayment')} · {p.reference_number || '—'}
+                        {isSeller ? p.shop_name : p.supplier_name} · {p.purchase_request_id || t('directPayment')} · {p.reference_number || '—'}
                       </div>
                       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                         <GlassButton size="sm" variant="glass" onClick={() => setReceiptPayment(p)}>
                           <Printer size={13} /> {t('receipt')}
                         </GlassButton>
-                        {role === 'receiver' && p.status === 'Pending' && (
+                        {isSeller && p.status === 'Pending' && (
                           <GlassButton size="sm" variant="primary" onClick={() => void handleVerify(p, 'Completed')}>
                             <ShieldCheck size={13} /> {t('verifyPayment')}
                           </GlassButton>

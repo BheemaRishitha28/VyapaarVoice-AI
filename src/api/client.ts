@@ -5,10 +5,14 @@ import type {
   AnalyticsPayload,
   AppPreferences,
   AuthUser,
+  BatchSummary,
   BestProductRecommendation,
   BrandPreferenceInfo,
   BrandRecord,
+  ContractorSummary,
+  DailyBusinessSummary,
   DemandForecastPayload,
+  ExpiryRuleRecord,
   FinancialSummary,
   GeminiVoiceOption,
   GoodsReceivedRecord,
@@ -16,11 +20,13 @@ import type {
   InventoryItem,
   InvoiceRecord,
   KhataEntry,
+  MarketplaceListing,
   NotificationItem,
   OverviewData,
   ParsedImportRow,
   PaymentRecord,
   PricingInsightRow,
+  ProductBatchRecord,
   ProductSearchResponse,
   PurchaseRequest,
   ReceiverCatalogueItem,
@@ -29,6 +35,7 @@ import type {
   SaleEntry,
   SalesSummaryPayload,
   SettingsPayload,
+  ShopBranch,
   SmartReorderRow,
   StockMovementRecord,
   StockPredictionRow,
@@ -38,12 +45,22 @@ import type {
   SupplierRecord,
   SupportedLanguage,
   UserRole,
+  WholesaleLocation,
   WeeklySummary,
   WhatsAppStatusPayload,
 } from '../types';
 
 const TOKEN_KEY = 'vv_auth_token';
 const OFFLINE_QUEUE_KEY = 'vv_offline_queue';
+
+const GET_CACHE = new Map<string, { ts: number; data: unknown }>();
+const IN_FLIGHT_GET = new Map<string, Promise<unknown>>();
+const GET_CACHE_TTL_MS = 8000;
+
+export function clearApiCache(): void {
+  GET_CACHE.clear();
+  IN_FLIGHT_GET.clear();
+}
 
 export function getAuthToken(): string {
   try {
@@ -54,6 +71,7 @@ export function getAuthToken(): string {
 }
 
 export function setAuthToken(token: string | null, rememberMe = true): void {
+  clearApiCache();
   try {
     localStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
@@ -111,6 +129,22 @@ export async function flushOfflineQueue(): Promise<number> {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const token = getAuthToken();
   const method = (init?.method || 'GET').toUpperCase();
+  const cacheKey = `${token.slice(-12)}::${url}`;
+
+  if (
+    method === 'GET' &&
+    init?.cache !== 'no-store' &&
+    !url.startsWith('/api/auth/me')
+  ) {
+    const cached = GET_CACHE.get(cacheKey);
+    if (cached && Date.now() - cached.ts < GET_CACHE_TTL_MS) {
+      return cached.data as T;
+    }
+    const inflight = IN_FLIGHT_GET.get(cacheKey);
+    if (inflight) {
+      return (await inflight) as T;
+    }
+  }
 
   if (
     typeof navigator !== 'undefined' &&
@@ -124,23 +158,37 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error('Offline mode: Action saved locally and will sync automatically when back online.');
   }
 
-  const res = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers || {}),
-    },
-    ...init,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(
-      (data as { error?: string; message?: string }).error ||
-        (data as { message?: string }).message ||
-        `Request failed (${res.status})`
-    );
+  const execFetch = async (): Promise<T> => {
+    const res = await fetch(url, {
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init?.headers || {}),
+      },
+      ...init,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(
+        (data as { error?: string; message?: string }).error ||
+          (data as { message?: string }).message ||
+          `Request failed (${res.status})`
+      );
+    }
+    if (method === 'GET' && init?.cache !== 'no-store' && !url.startsWith('/api/auth/me')) {
+      GET_CACHE.set(cacheKey, { ts: Date.now(), data });
+    } else if (method !== 'GET') {
+      GET_CACHE.clear();
+    }
+    return data as T;
+  };
+
+  if (method === 'GET' && init?.cache !== 'no-store' && !url.startsWith('/api/auth/me')) {
+    const p = execFetch().finally(() => IN_FLIGHT_GET.delete(cacheKey));
+    IN_FLIGHT_GET.set(cacheKey, p);
+    return p;
   }
-  return data as T;
+  return execFetch();
 }
 
 export const api = {
@@ -161,6 +209,16 @@ export const api = {
       phone?: string;
       address?: string;
       items_supplied?: string;
+      preferred_language?: string;
+      business_type?: string;
+      city?: string;
+      district?: string;
+      state?: string;
+      pin_code?: string;
+      gstin?: string;
+      fssai_licence?: string;
+      operating_hours?: string;
+      shop_type?: string;
       remember_me?: boolean;
     }) =>
       request<{ token: string; user: AuthUser }>('/api/auth/signup', {
@@ -359,7 +417,7 @@ export const api = {
   analyzeProductImage: (imageBase64: string, mimeType = 'image/jpeg') =>
     request<{
       available: boolean;
-      suggestion: { name: string; brand: string; category: string; pack_size: string; unit: string } | null;
+      suggestion: { barcode?: string; name: string; brand: string; category: string; pack_size: string; unit: string } | null;
       message: string;
     }>('/api/inventory/analyze-image', { method: 'POST', body: JSON.stringify({ imageBase64, mimeType }) }),
 
@@ -719,6 +777,134 @@ export const api = {
       method: 'POST',
     }),
   stockMovements: () => request<{ movements: StockMovementRecord[] }>('/api/inventory/movements'),
+  branches: () => request<{ branches: ShopBranch[] }>('/api/branches'),
+  createBranch: (payload: Partial<ShopBranch> & { branch_name: string }) =>
+    request<{ branch: ShopBranch }>('/api/branches', { method: 'POST', body: JSON.stringify(payload) }),
+  onboardingProgress: () =>
+    request<{
+      step: number;
+      shopProfileCompleted: boolean;
+      ownerAddedProducts: number;
+      totalInventoryItems: number;
+      suppliersAvailable: number;
+      connectionsCount: number;
+      completed: boolean;
+    }>('/api/onboarding/progress'),
+  saveOnboardingProgress: (payload: { step?: number; completed?: boolean }) =>
+    request<{ ok: boolean }>('/api/onboarding/progress', { method: 'PUT', body: JSON.stringify(payload) }),
+  marketplaceContractors: (params?: { q?: string; city?: string; verified?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.city) qs.set('city', params.city);
+    if (params?.verified) qs.set('verified', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ contractors: ContractorSummary[] }>(`/api/marketplace/contractors${suffix}`);
+  },
+  contractorProfile: (id: string) =>
+    request<{
+      supplier: ContractorSummary;
+      locations: WholesaleLocation[];
+      catalog: Array<Record<string, unknown>>;
+      credibility: {
+        verification_status: string;
+        total_platform_orders: number;
+        completed_platform_orders: number;
+        rating: number | null;
+        rating_count: number;
+      };
+      previousOrders: PurchaseRequest[];
+      connection: Record<string, unknown> | null;
+    }>(`/api/marketplace/contractors/${encodeURIComponent(id)}`),
+  marketplaceProducts: (params?: { q?: string; category?: string; city?: string; pinCode?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.city) qs.set('city', params.city);
+    if (params?.pinCode) qs.set('pin_code', params.pinCode);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ listings: MarketplaceListing[] }>(`/api/marketplace/products${suffix}`);
+  },
+  godowns: (supplierId?: string) =>
+    request<{
+      locations: WholesaleLocation[];
+      stocks: Array<Record<string, unknown>>;
+      transfers: Array<Record<string, unknown>>;
+    }>(`/api/godowns${supplierId ? `?supplier_id=${encodeURIComponent(supplierId)}` : ''}`),
+  createGodown: (payload: Partial<WholesaleLocation> & { location_name: string; city: string }) =>
+    request<{ location: WholesaleLocation }>('/api/godowns', { method: 'POST', body: JSON.stringify(payload) }),
+  transferGodownStock: (payload: {
+    from_location_id: string;
+    to_location_id: string;
+    catalog_id: string;
+    quantity: number;
+    notes?: string;
+  }) => request<{ ok: boolean; transfer_id: string }>('/api/godowns/transfer', { method: 'POST', body: JSON.stringify(payload) }),
+  addGodownCatalogItem: (payload: {
+    brand: string;
+    product_name: string;
+    variant?: string;
+    pack_size?: string;
+    unit?: string;
+    purchase_rate: number;
+    mrp?: number;
+    available_stock?: number;
+    moq?: number;
+    location_id?: string;
+    delivery_charge?: number;
+    offer_text?: string;
+  }) => request<{ entry: Record<string, unknown> }>('/api/godowns/catalog', { method: 'POST', body: JSON.stringify(payload) }),
+  connections: () => request<{ connections: Array<Record<string, unknown>> }>('/api/connections'),
+  requestConnection: (payload: { supplier_id: string; notes?: string; is_favourite?: boolean }) =>
+    request<{ connection: Record<string, unknown> }>('/api/connections', { method: 'POST', body: JSON.stringify(payload) }),
+  respondConnection: (id: string, status: 'Accepted' | 'Rejected') =>
+    request<{ connection: Record<string, unknown> }>(`/api/connections/${encodeURIComponent(id)}/respond`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    }),
+  quotations: () => request<{ quotations: Array<Record<string, unknown>> }>('/api/quotations'),
+  requestQuotation: (payload: {
+    supplier_id: string;
+    location_id?: string;
+    items: Array<{ brand?: string; item_name: string; quantity: number; unit: string }>;
+    notes?: string;
+  }) => request<{ quotation: Record<string, unknown> }>('/api/quotations', { method: 'POST', body: JSON.stringify(payload) }),
+  respondQuotation: (id: string, payload: { status: 'Quoted' | 'Rejected' | 'Accepted'; quoted_total?: number; supplier_reply?: string }) =>
+    request<{ quotation: Record<string, unknown> }>(`/api/quotations/${encodeURIComponent(id)}/respond`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  batches: (filter = 'all') =>
+    request<{ batches: ProductBatchRecord[]; summary: BatchSummary }>(`/api/batches?filter=${encodeURIComponent(filter)}`),
+  addBatch: (payload: {
+    inventory_id: string;
+    batch_number: string;
+    quantity: number;
+    expiry_date: string;
+    expiry_time?: string;
+    purchase_date?: string;
+    purchase_price?: number;
+    supplier_name?: string;
+  }) => request<{ batch: ProductBatchRecord }>('/api/batches', { method: 'POST', body: JSON.stringify(payload) }),
+  expiryRules: () => request<{ rules: ExpiryRuleRecord[] }>('/api/expiry-rules'),
+  updateExpiryRule: (payload: { category_key: string; alert_days_before: number; label?: string }) =>
+    request<{ ok: boolean; rules: ExpiryRuleRecord[] }>('/api/expiry-rules', { method: 'PUT', body: JSON.stringify(payload) }),
+  batchAction: (id: string, action: 'clearance' | 'damaged' | 'expired', notes?: string) =>
+    request<{ ok: boolean; batch: ProductBatchRecord }>(`/api/batches/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action, notes }),
+    }),
+  dailySummary: () => request<{ summary: DailyBusinessSummary }>('/api/reports/daily-summary'),
+  eodReconcile: (
+    entries: Array<{
+      inventory_id: string;
+      physical_qty: number;
+      reason: 'missed_sale' | 'damage' | 'expiry' | 'personal_use' | 'supplier_discrepancy' | 'other';
+      notes?: string;
+    }>
+  ) => request<{ adjustedCount: number; adjustments: Array<Record<string, unknown>> }>('/api/sales/eod-reconcile', {
+    method: 'POST',
+    body: JSON.stringify({ entries }),
+  }),
   recordReturnOrAdjustment: (payload: {
     inventory_id: string;
     quantity: number;

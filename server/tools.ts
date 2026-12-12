@@ -19,6 +19,7 @@ import {
 } from './db.js';
 import { extractPackSizeFromText, matchProductDeterministically, searchProductsUnified } from './productMatcher.js';
 import { getFinancialReport, listPayments, recordPayment } from './payments.js';
+import { allocateFefoBatches, getDailyBusinessSummary } from './ecosystem.js';
 
 export interface ToolContext {
   sessionId: string;
@@ -365,6 +366,7 @@ export const vyapaarToolDeclarations: FunctionDeclaration[] = [
               item_name: { type: Type.STRING },
               quantity: { type: Type.NUMBER },
               unit: { type: Type.STRING },
+              unit_price_hint: { type: Type.NUMBER, description: 'Exact price mentioned by shopkeeper e.g. 10 for 10 rupee soap' },
             },
           },
         },
@@ -372,10 +374,16 @@ export const vyapaarToolDeclarations: FunctionDeclaration[] = [
         item_name: { type: Type.STRING },
         quantity: { type: Type.NUMBER },
         unit: { type: Type.STRING },
+        unit_price_hint: { type: Type.NUMBER },
         customer_name: { type: Type.STRING },
         override_stock: { type: Type.BOOLEAN },
       },
     },
+  },
+  {
+    name: 'get_daily_summary',
+    description: 'Retrieve complete Daily Business Summary (sales, bills, Cash/UPI collections, profit, low stock, expiring batches, pending orders).',
+    parameters: { type: Type.OBJECT, properties: {} },
   },
   {
     name: 'confirm_sale',
@@ -1953,14 +1961,29 @@ function executeToolInner(
       if (Number.isNaN(qty) || qty <= 0 || qty > maxQty) {
         return { prepared: false, error: `Quantity for "${entry.item_name}" must be between 1 and ${maxQty}.` };
       }
-      const m = matchProductDeterministically({
-        brand: entry.brand ? String(entry.brand) : undefined,
-        itemName: String(entry.item_name || ''),
-      });
-      if (!m.matched || !m.product) {
-        return { prepared: false, error: m.unavailableMessage || `Product "${entry.item_name}" not found in inventory.` };
+      let matchedProduct: Record<string, unknown> | undefined;
+      const priceHint = entry.unit_price_hint !== undefined ? Number(entry.unit_price_hint) : undefined;
+      if (priceHint !== undefined && !Number.isNaN(priceHint) && priceHint > 0) {
+        const kw = String(entry.item_name || '').trim().toLowerCase().replace(/s$/, '');
+        const priceCandidates = db
+          .prepare(`SELECT * FROM inventory WHERE deleted_at IS NULL AND ABS(COALESCE(selling_price, 0) - ?) < 0.01`)
+          .all(priceHint) as Array<Record<string, unknown>>;
+        matchedProduct =
+          priceCandidates.find((r) => `${r.brand} ${r.name} ${r.category} ${r.local_names}`.toLowerCase().includes(kw)) ||
+          priceCandidates[0];
       }
-      const p = m.product;
+      if (!matchedProduct) {
+        const m = matchProductDeterministically({
+          brand: entry.brand ? String(entry.brand) : undefined,
+          itemName: String(entry.item_name || ''),
+        });
+        if (m.matched && m.product) {
+          matchedProduct = m.product as unknown as Record<string, unknown>;
+        } else {
+          return { prepared: false, error: m.unavailableMessage || `Product "${entry.item_name}" not found in inventory.` };
+        }
+      }
+      const p = matchedProduct;
       const available = Number(p.quantity || 0);
       if (qty > available && !allowOverride) {
         insufficientItems.push({
@@ -2070,6 +2093,8 @@ function executeToolInner(
         saleIds.push(saleId);
 
         db.prepare('UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?').run(nextQty, now, String(inv.id));
+        const fefo = allocateFefoBatches(String(inv.id), qty);
+        const batNote = fefo.length > 0 ? ` · FEFO: ${fefo.map((b) => `${b.batch_number}(${b.deducted})`).join(', ')}` : '';
         recordStockMovement({
           inventory_id: String(inv.id),
           brand: String(inv.brand),
@@ -2078,7 +2103,7 @@ function executeToolInner(
           updated_qty: nextQty,
           action_type: 'sale',
           related_id: saleId,
-          notes: `Quick sale confirmed (${qty} ${item.unit || inv.unit})`,
+          notes: `Quick sale confirmed (${qty} ${item.unit || inv.unit})${batNote}`,
         });
         db.prepare(
           `INSERT INTO sales_log (id, inventory_id, brand, item_name, variant, pack_size, quantity, unit, unit_price, total_amount, customer_name, source, created_at)
@@ -2139,6 +2164,10 @@ function executeToolInner(
     };
   }
 
+  if (name === 'get_daily_summary') {
+    return getDailyBusinessSummary();
+  }
+
   if (name === 'get_sales_summary') {
     const today = new Date().toISOString().slice(0, 10);
     const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
@@ -2195,6 +2224,7 @@ function executeToolInner(
     db.exec('BEGIN');
     try {
       db.prepare('UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?').run(nextQty, now, String(p.id));
+      allocateFefoBatches(String(p.id), qty);
       recordStockMovement({
         inventory_id: String(p.id),
         brand: String(p.brand),

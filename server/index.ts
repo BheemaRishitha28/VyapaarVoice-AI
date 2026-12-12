@@ -66,6 +66,30 @@ import {
   upsertWhatsAppAccount,
   verifyWhatsAppSignature,
 } from './whatsapp.js';
+import {
+  addProductBatch,
+  createBranch,
+  createOrToggleConnection,
+  createQuotationRequest,
+  createWholesaleLocation,
+  getContractorFullProfile,
+  getDailyBusinessSummary,
+  listBranches,
+  listConnections,
+  listContractorsDirectory,
+  listExpiryRules,
+  listLocationsForSupplier,
+  listProductBatches,
+  listQuotations,
+  recordEodReconciliation,
+  respondConnection,
+  respondQuotation,
+  searchMarketplaceProducts,
+  syncCategoryExpiryNotifications,
+  transferGodownStock,
+  updateBatchStatus,
+  upsertExpiryRule,
+} from './ecosystem.js';
 
 initDatabase();
 
@@ -112,7 +136,7 @@ app.get('/api/health', (_req, res) => {
     mode: configured ? 'live' : 'demo',
     voiceName: getSetting('voice_name') || 'Aoede',
     defaultLanguage: getSetting('default_language') || 'te-IN',
-    shopName: getSetting('shop_name') || 'Sri Lakshmi Kirana & General Store',
+    shopName: getSetting('shop_name') || 'Sri Lakshmi Kirana',
     autonomyMode: getSetting('autonomy_mode') || 'trusted',
     preferences: buildSafeSettings(),
   });
@@ -166,13 +190,34 @@ app.post('/api/auth/login', (req, res) => {
     supplier_id: userRow.supplier_id ? String(userRow.supplier_id) : null,
     phone: userRow.phone ? String(userRow.phone) : '',
     address: userRow.address ? String(userRow.address) : '',
+    preferred_language: userRow.preferred_language ? String(userRow.preferred_language) : 'te-IN',
   };
   const token = createSessionToken(user, remember_me !== false);
   res.json({ token, user });
 });
 
 app.post('/api/auth/signup', (req, res) => {
-  const { email, password, role, display_name, org_name, phone, address, items_supplied, remember_me } = (req.body || {}) as {
+  const {
+    email,
+    password,
+    role,
+    display_name,
+    org_name,
+    phone,
+    address,
+    items_supplied,
+    preferred_language,
+    business_type,
+    city,
+    district,
+    state,
+    pin_code,
+    gstin,
+    fssai_licence,
+    operating_hours,
+    shop_type,
+    remember_me,
+  } = (req.body || {}) as {
     email?: string;
     password?: string;
     role?: UserRole;
@@ -181,6 +226,16 @@ app.post('/api/auth/signup', (req, res) => {
     phone?: string;
     address?: string;
     items_supplied?: string;
+    preferred_language?: string;
+    business_type?: string;
+    city?: string;
+    district?: string;
+    state?: string;
+    pin_code?: string;
+    gstin?: string;
+    fssai_licence?: string;
+    operating_hours?: string;
+    shop_type?: string;
     remember_me?: boolean;
   };
   const cleanEmail = String(email || '').trim().toLowerCase();
@@ -196,7 +251,7 @@ app.post('/api/auth/signup', (req, res) => {
       return;
     }
   }
-  const chosenRole: UserRole = role === 'receiver' ? 'receiver' : 'shopkeeper';
+  const chosenRole: UserRole = role === 'receiver' ? 'receiver' : role === 'supplier' ? 'supplier' : 'shopkeeper';
   const existing = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(cleanEmail);
   if (existing) {
     res.status(409).json({ error: 'An account with this email already exists.' });
@@ -206,31 +261,82 @@ app.post('/api/auth/signup', (req, res) => {
   const now = new Date().toISOString();
   const id = `USR-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   const displayName = String(display_name || cleanEmail.split('@')[0]).trim();
-  const orgName = String(org_name || (chosenRole === 'receiver' ? `${displayName} Godown` : `${displayName} Kirana`)).trim();
+  const orgName = String(
+    org_name || (chosenRole === 'shopkeeper' ? `${displayName} Kirana` : `${displayName} Wholesale Traders`)
+  ).trim();
   const cleanAddress = String(address || '').trim();
   const cleanItems = String(items_supplied || '').trim();
+  const cleanLang = String(preferred_language || 'te-IN').trim();
   let supplierId: string | null = null;
 
-  if (chosenRole === 'receiver') {
+  if (chosenRole === 'receiver' || chosenRole === 'supplier') {
     supplierId = `SUP-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const verStatus = gstin || fssai_licence ? 'Pending' : 'Not submitted';
     db.prepare(
-      `INSERT INTO suppliers (id, name, phone, email, channel, location, delivery_info, notes, is_demo, created_at)
-       VALUES (?, ?, ?, ?, 'WhatsApp', ?, 'Same-day dispatch', ?, 0, ?)`
+      `INSERT INTO suppliers (
+        id, name, phone, email, channel, location, delivery_info, notes,
+        owner_name, business_type, gstin, fssai_licence, verification_status,
+        operating_hours, city, district, state, pin_code, is_demo, created_at
+      ) VALUES (?, ?, ?, ?, 'WhatsApp', ?, 'Same-day dispatch', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
     ).run(
       supplierId,
       orgName,
       cleanPhone || '9848000000',
       cleanEmail,
-      cleanAddress || 'Local Godown',
-      cleanItems ? `Supplies: ${cleanItems}` : 'Registered Receiver Portal partner',
+      cleanAddress || (city ? `${city}, ${state || 'Telangana'}` : 'Local Wholesale Hub'),
+      cleanItems ? `Supplies: ${cleanItems}` : `Registered ${chosenRole} business`,
+      displayName,
+      business_type || (chosenRole === 'supplier' ? 'Contractor & Wholesaler' : 'Distributor / Godown'),
+      gstin || '',
+      fssai_licence || '',
+      verStatus,
+      operating_hours || '7:00 AM - 8:00 PM',
+      city || '',
+      district || '',
+      state || 'Telangana',
+      pin_code || '',
       now
     );
+
+    createWholesaleLocation({
+      supplier_id: supplierId,
+      location_name: `${orgName} — Main Location`,
+      location_type: chosenRole === 'supplier' ? 'Wholesale Shop' : 'Godown',
+      address_line: cleanAddress || 'Main Market Road',
+      city: city || 'Vijayawada',
+      district: district || '',
+      state: state || 'Telangana',
+      pin_code: pin_code || '',
+      contact_person: displayName,
+      phone: cleanPhone || '9848000000',
+      operating_hours: operating_hours || '7:00 AM - 8:00 PM',
+    });
+  } else {
+    if (org_name?.trim()) setSetting('shop_name', orgName);
+    if (cleanAddress) setSetting('shop_location', cleanAddress);
+    if (displayName) setSetting('owner_name', displayName);
+    if (cleanPhone) setSetting('owner_phone', cleanPhone);
+    if (shop_type || city || pin_code) {
+      createBranch({
+        user_id: id,
+        branch_name: orgName,
+        shop_type: shop_type || 'Kirana & General Store',
+        address_line: cleanAddress,
+        city: city || '',
+        district: district || '',
+        state: state || 'Telangana',
+        pin_code: pin_code || '',
+        phone: cleanPhone,
+        gstin: gstin || '',
+        fssai_licence: fssai_licence || '',
+      });
+    }
   }
 
   db.prepare(
-    `INSERT INTO users (id, email, password_hash, role, display_name, org_name, supplier_id, phone, address, items_supplied, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, cleanEmail, hashPassword(password), chosenRole, displayName, orgName, supplierId, cleanPhone, cleanAddress, cleanItems, now);
+    `INSERT INTO users (id, email, password_hash, role, display_name, org_name, supplier_id, phone, address, items_supplied, preferred_language, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, cleanEmail, hashPassword(password), chosenRole, displayName, orgName, supplierId, cleanPhone, cleanAddress, cleanItems, cleanLang, now);
 
   const user = {
     id,
@@ -241,6 +347,7 @@ app.post('/api/auth/signup', (req, res) => {
     supplier_id: supplierId,
     phone: cleanPhone,
     address: cleanAddress,
+    preferred_language: cleanLang,
   };
   const token = createSessionToken(user, remember_me !== false);
   res.status(201).json({ token, user });
@@ -329,6 +436,13 @@ app.get('/api/events', requireAuth, (req, res) => {
 // 2D. Role-Scoped In-App Notifications
 app.get('/api/notifications', requireAuth, (req, res) => {
   const role = req.authUser!.role;
+  if (role === 'shopkeeper') {
+    try {
+      syncCategoryExpiryNotifications();
+    } catch {
+      // ignore if batches not yet initialized
+    }
+  }
   const rows = db
     .prepare(
       `SELECT * FROM notifications
@@ -413,59 +527,6 @@ app.post('/api/payments/intent', requireAuth, (req, res) => {
     return;
   }
   res.status(201).json(result);
-});
-
-app.post('/api/sales/return', (req, res) => {
-  const b = (req.body || {}) as {
-    inventory_id?: string;
-    quantity?: number;
-    reason?: 'return' | 'damage' | 'expired';
-    notes?: string;
-    idempotency_key?: string;
-  };
-  const qty = Number(b.quantity || 0);
-  if (!b.inventory_id || !Number.isFinite(qty) || qty <= 0) {
-    res.status(400).json({ error: 'Valid product and positive quantity are required.' });
-    return;
-  }
-  if (b.idempotency_key) {
-    if (recentSaleIdempotencyKeys.has(b.idempotency_key)) {
-      res.status(409).json({ error: 'Duplicate return/adjustment submission prevented.' });
-      return;
-    }
-    recentSaleIdempotencyKeys.add(b.idempotency_key);
-  }
-  const item = db.prepare(`SELECT * FROM inventory WHERE id = ? AND deleted_at IS NULL`).get(b.inventory_id) as Record<string, unknown> | undefined;
-  if (!item) {
-    res.status(404).json({ error: 'Inventory item not found.' });
-    return;
-  }
-  const prevQty = Number(item.quantity || 0);
-  const actionType = b.reason === 'damage' ? 'damage' : b.reason === 'expired' ? 'expired' : 'return';
-  // Customer return restores sellable stock; damage/expired reduces sellable stock safely >= 0
-  const nextQty = actionType === 'return' ? +(prevQty + qty).toFixed(2) : Math.max(0, +(prevQty - qty).toFixed(2));
-  const now = new Date().toISOString();
-
-  db.prepare(`UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?`).run(nextQty, now, b.inventory_id);
-  recordStockMovement({
-    inventory_id: String(item.id),
-    brand: String(item.brand || ''),
-    item_name: String(item.name),
-    previous_qty: prevQty,
-    updated_qty: nextQty,
-    action_type: actionType,
-    actor_role: req.authUser?.role || 'shopkeeper',
-    actor_name: req.authUser?.display_name || 'Shopkeeper',
-    notes: String(b.notes || actionType),
-  });
-  logActivity({
-    eventType: 'stock_updated',
-    title: `${actionType === 'return' ? 'Customer Return' : actionType === 'damage' ? 'Damaged Stock' : 'Expired Stock'}: ${item.brand} ${item.name}`,
-    details: `${qty} ${item.unit} adjusted (${prevQty} -> ${nextQty} ${item.unit}).`,
-    itemName: String(item.name),
-  });
-  emitRealtimeEvent('inventory_updated', { inventory_id: item.id, quantity: nextQty });
-  res.status(201).json({ ok: true, action_type: actionType, stock_before: prevQty, stock_after: nextQty });
 });
 
 app.post('/api/payments/:id/verify', requireAuth, (req, res) => {
@@ -629,11 +690,15 @@ app.use(
     '/api/weekly-summary',
     '/api/export',
     '/api/privacy',
+    '/api/branches',
+    '/api/onboarding',
+    '/api/batches',
+    '/api/reports',
   ],
   requireRole('shopkeeper')
 );
 
-app.use('/api/receiver-portal', requireRole('receiver'));
+app.use('/api/receiver-portal', requireRole('receiver', 'supplier'));
 
 // 2E. RECEIVER (GODOWN / MILL) PORTAL ENDPOINTS (Strictly Receiver Role)
 function getReceiverOrderScopeClause(supplierId: string | null): { where: string; params: string[] } {
@@ -998,7 +1063,7 @@ app.get('/api/receiver-portal/customers', (req, res) => {
   const scope = getReceiverOrderScopeClause(req.authUser?.supplier_id || null);
   const rows = db
     .prepare(
-      `SELECT COALESCE(NULLIF(receiver_name, ''), 'Sri Lakshmi Kirana & General Store') as shop_name,
+      `SELECT COALESCE(NULLIF(receiver_name, ''), 'Sri Lakshmi Kirana') as shop_name,
               COALESCE(NULLIF(delivery_address, ''), 'Madhapur, Hyderabad') as address,
               COUNT(*) as order_count,
               COALESCE(SUM(total_amount), 0) as total_spend,
@@ -1179,6 +1244,13 @@ app.get('/api/overview', (_req, res) => {
   const expiringCount = searchEnriched.filter((i) => i.expiring_soon || i.is_expired).length;
   const receiversCount = (db.prepare('SELECT COUNT(*) as c FROM receivers WHERE deleted_at IS NULL').get() as { c: number }).c;
   const goodsReceivedCount = (db.prepare('SELECT COUNT(*) as c FROM goods_received').get() as { c: number }).c;
+  const activeExpiryAlerts = (() => {
+    try {
+      return syncCategoryExpiryNotifications();
+    } catch {
+      return [];
+    }
+  })();
 
   res.json({
     geminiConfigured: configured,
@@ -1193,10 +1265,12 @@ app.get('/api/overview', (_req, res) => {
       demoInventoryCount: demoCount,
       liveInventoryCount: liveCount,
       expiringCount,
+      alertingExpiryCount: activeExpiryAlerts.length,
       receiversCount,
       goodsReceivedCount,
     },
     lowStockItems: lowStockItems.slice(0, 8),
+    expiringAlerts: activeExpiryAlerts.slice(0, 6),
     pendingRequests: pendingRequests.slice(0, 4),
     recentCompletedOrders: completedOrders.slice(0, 4),
     recentActivity,
@@ -1320,6 +1394,7 @@ app.post('/api/inventory', (req, res) => {
     image_url = '',
     batch_number = '',
     expiry_date = '',
+    expiry_time = '18:00',
     supplier_id = null,
     is_food = true,
     fssai_licence = null,
@@ -1411,6 +1486,21 @@ app.post('/api/inventory', (req, res) => {
     typeof image_url === 'string' ? image_url.slice(0, 400000) : '',
     now
   );
+
+  if (String(expiry_date || '').trim()) {
+    try {
+      addProductBatch({
+        inventory_id: id,
+        batch_number: String(batch_number || '').trim() || `BAT-${id.slice(-4)}`,
+        quantity: qty,
+        expiry_date: String(expiry_date).trim(),
+        expiry_time: String(expiry_time || '18:00').trim() || '18:00',
+        purchase_price: purPrice ?? undefined,
+      });
+    } catch {
+      // ignore optional batch sync failure
+    }
+  }
 
   if (supplier_id) {
     db.prepare(
@@ -1874,59 +1964,6 @@ app.post('/api/purchases', (req, res) => {
   res.status(201).json(result);
 });
 
-app.post('/api/sales/return', (req, res) => {
-  const b = (req.body || {}) as {
-    inventory_id?: string;
-    quantity?: number;
-    reason?: 'return' | 'damage' | 'expired';
-    notes?: string;
-    idempotency_key?: string;
-  };
-  const qty = Number(b.quantity || 0);
-  if (!b.inventory_id || !Number.isFinite(qty) || qty <= 0) {
-    res.status(400).json({ error: 'Valid product and positive quantity are required.' });
-    return;
-  }
-  if (b.idempotency_key) {
-    if (recentSaleIdempotencyKeys.has(b.idempotency_key)) {
-      res.status(409).json({ error: 'Duplicate return/adjustment submission prevented.' });
-      return;
-    }
-    recentSaleIdempotencyKeys.add(b.idempotency_key);
-  }
-  const item = db.prepare(`SELECT * FROM inventory WHERE id = ? AND deleted_at IS NULL`).get(b.inventory_id) as Record<string, unknown> | undefined;
-  if (!item) {
-    res.status(404).json({ error: 'Inventory item not found.' });
-    return;
-  }
-  const prevQty = Number(item.quantity || 0);
-  const actionType = b.reason === 'damage' ? 'damage' : b.reason === 'expired' ? 'expired' : 'return';
-  // Customer return restores sellable stock; damage/expired reduces sellable stock safely >= 0
-  const nextQty = actionType === 'return' ? +(prevQty + qty).toFixed(2) : Math.max(0, +(prevQty - qty).toFixed(2));
-  const now = new Date().toISOString();
-
-  db.prepare(`UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?`).run(nextQty, now, b.inventory_id);
-  recordStockMovement({
-    inventory_id: String(item.id),
-    brand: String(item.brand || ''),
-    item_name: String(item.name),
-    previous_qty: prevQty,
-    updated_qty: nextQty,
-    action_type: actionType,
-    actor_role: req.authUser?.role || 'shopkeeper',
-    actor_name: req.authUser?.display_name || 'Shopkeeper',
-    notes: String(b.notes || actionType),
-  });
-  logActivity({
-    eventType: 'stock_updated',
-    title: `${actionType === 'return' ? 'Customer Return' : actionType === 'damage' ? 'Damaged Stock' : 'Expired Stock'}: ${item.brand} ${item.name}`,
-    details: `${qty} ${item.unit} adjusted (${prevQty} -> ${nextQty} ${item.unit}).`,
-    itemName: String(item.name),
-  });
-  emitRealtimeEvent('inventory_updated', { inventory_id: item.id, quantity: nextQty });
-  res.status(201).json({ ok: true, action_type: actionType, stock_before: prevQty, stock_after: nextQty });
-});
-
 app.put('/api/purchases/:id', (req, res) => {
   const { quantity, unit, supplier_name, receiver_name, requested_delivery_date } = req.body as {
     quantity?: number;
@@ -2241,59 +2278,6 @@ app.post('/api/goods-received', (req, res) => {
   res.status(201).json(result);
 });
 
-app.post('/api/sales/return', (req, res) => {
-  const b = (req.body || {}) as {
-    inventory_id?: string;
-    quantity?: number;
-    reason?: 'return' | 'damage' | 'expired';
-    notes?: string;
-    idempotency_key?: string;
-  };
-  const qty = Number(b.quantity || 0);
-  if (!b.inventory_id || !Number.isFinite(qty) || qty <= 0) {
-    res.status(400).json({ error: 'Valid product and positive quantity are required.' });
-    return;
-  }
-  if (b.idempotency_key) {
-    if (recentSaleIdempotencyKeys.has(b.idempotency_key)) {
-      res.status(409).json({ error: 'Duplicate return/adjustment submission prevented.' });
-      return;
-    }
-    recentSaleIdempotencyKeys.add(b.idempotency_key);
-  }
-  const item = db.prepare(`SELECT * FROM inventory WHERE id = ? AND deleted_at IS NULL`).get(b.inventory_id) as Record<string, unknown> | undefined;
-  if (!item) {
-    res.status(404).json({ error: 'Inventory item not found.' });
-    return;
-  }
-  const prevQty = Number(item.quantity || 0);
-  const actionType = b.reason === 'damage' ? 'damage' : b.reason === 'expired' ? 'expired' : 'return';
-  // Customer return restores sellable stock; damage/expired reduces sellable stock safely >= 0
-  const nextQty = actionType === 'return' ? +(prevQty + qty).toFixed(2) : Math.max(0, +(prevQty - qty).toFixed(2));
-  const now = new Date().toISOString();
-
-  db.prepare(`UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?`).run(nextQty, now, b.inventory_id);
-  recordStockMovement({
-    inventory_id: String(item.id),
-    brand: String(item.brand || ''),
-    item_name: String(item.name),
-    previous_qty: prevQty,
-    updated_qty: nextQty,
-    action_type: actionType,
-    actor_role: req.authUser?.role || 'shopkeeper',
-    actor_name: req.authUser?.display_name || 'Shopkeeper',
-    notes: String(b.notes || actionType),
-  });
-  logActivity({
-    eventType: 'stock_updated',
-    title: `${actionType === 'return' ? 'Customer Return' : actionType === 'damage' ? 'Damaged Stock' : 'Expired Stock'}: ${item.brand} ${item.name}`,
-    details: `${qty} ${item.unit} adjusted (${prevQty} -> ${nextQty} ${item.unit}).`,
-    itemName: String(item.name),
-  });
-  emitRealtimeEvent('inventory_updated', { inventory_id: item.id, quantity: nextQty });
-  res.status(201).json({ ok: true, action_type: actionType, stock_before: prevQty, stock_after: nextQty });
-});
-
 // 8D. TIER 1 & TIER 2 SHOPKEEPER ENDPOINTS: Sales, Quick Sale Drafts/Confirm, Smart Reorder / Supplier Comparison, Analytics, Khata, Invoices, Weekly Summary, CSV
 const recentSaleIdempotencyKeys = new Set<string>();
 
@@ -2359,59 +2343,6 @@ app.post('/api/sales/draft', (req, res) => {
     return;
   }
   res.status(201).json(result);
-});
-
-app.post('/api/sales/return', (req, res) => {
-  const b = (req.body || {}) as {
-    inventory_id?: string;
-    quantity?: number;
-    reason?: 'return' | 'damage' | 'expired';
-    notes?: string;
-    idempotency_key?: string;
-  };
-  const qty = Number(b.quantity || 0);
-  if (!b.inventory_id || !Number.isFinite(qty) || qty <= 0) {
-    res.status(400).json({ error: 'Valid product and positive quantity are required.' });
-    return;
-  }
-  if (b.idempotency_key) {
-    if (recentSaleIdempotencyKeys.has(b.idempotency_key)) {
-      res.status(409).json({ error: 'Duplicate return/adjustment submission prevented.' });
-      return;
-    }
-    recentSaleIdempotencyKeys.add(b.idempotency_key);
-  }
-  const item = db.prepare(`SELECT * FROM inventory WHERE id = ? AND deleted_at IS NULL`).get(b.inventory_id) as Record<string, unknown> | undefined;
-  if (!item) {
-    res.status(404).json({ error: 'Inventory item not found.' });
-    return;
-  }
-  const prevQty = Number(item.quantity || 0);
-  const actionType = b.reason === 'damage' ? 'damage' : b.reason === 'expired' ? 'expired' : 'return';
-  // Customer return restores sellable stock; damage/expired reduces sellable stock safely >= 0
-  const nextQty = actionType === 'return' ? +(prevQty + qty).toFixed(2) : Math.max(0, +(prevQty - qty).toFixed(2));
-  const now = new Date().toISOString();
-
-  db.prepare(`UPDATE inventory SET quantity = ?, updated_at = ? WHERE id = ?`).run(nextQty, now, b.inventory_id);
-  recordStockMovement({
-    inventory_id: String(item.id),
-    brand: String(item.brand || ''),
-    item_name: String(item.name),
-    previous_qty: prevQty,
-    updated_qty: nextQty,
-    action_type: actionType,
-    actor_role: req.authUser?.role || 'shopkeeper',
-    actor_name: req.authUser?.display_name || 'Shopkeeper',
-    notes: String(b.notes || actionType),
-  });
-  logActivity({
-    eventType: 'stock_updated',
-    title: `${actionType === 'return' ? 'Customer Return' : actionType === 'damage' ? 'Damaged Stock' : 'Expired Stock'}: ${item.brand} ${item.name}`,
-    details: `${qty} ${item.unit} adjusted (${prevQty} -> ${nextQty} ${item.unit}).`,
-    itemName: String(item.name),
-  });
-  emitRealtimeEvent('inventory_updated', { inventory_id: item.id, quantity: nextQty });
-  res.status(201).json({ ok: true, action_type: actionType, stock_before: prevQty, stock_after: nextQty });
 });
 
 app.post('/api/sales/confirm', (req, res) => {
@@ -3032,6 +2963,13 @@ app.put('/api/settings', requireAuth, (req, res) => {
   if (body.spoken_language !== undefined && body.default_language === undefined) {
     setSetting('default_language', String(body.spoken_language));
   }
+  if (body.ui_language !== undefined && body.input_language === undefined) {
+    setSetting('input_language', String(body.ui_language));
+  }
+  const userLang = body.ui_language || body.default_language || body.spoken_language;
+  if (typeof userLang === 'string' && req.authUser?.id) {
+    db.prepare(`UPDATE users SET preferred_language = ? WHERE id = ?`).run(userLang, req.authUser.id);
+  }
 
   res.json({
     ok: true,
@@ -3075,6 +3013,333 @@ app.post('/api/privacy/clear-data', (req, res) => {
     return;
   }
   res.status(400).json({ error: 'Invalid privacy action scope.' });
+});
+
+// 14. ECOSYSTEM APIS: Branches, Onboarding, Contractors/Marketplace, Godowns & Transfers, Connections, Quotations, Batches/FEFO, Daily Summary, EOD
+app.get('/api/branches', (_req, res) => {
+  res.json({ branches: listBranches() });
+});
+
+app.post('/api/branches', (req, res) => {
+  const b = (req.body || {}) as Record<string, string>;
+  if (!b.branch_name?.trim()) {
+    res.status(400).json({ error: 'Branch name is required.' });
+    return;
+  }
+  const branch = createBranch({ ...b, branch_name: b.branch_name, user_id: req.authUser?.id });
+  res.status(201).json({ branch });
+});
+
+app.get('/api/onboarding/progress', (req, res) => {
+  const user = req.authUser!;
+  const productCount = (db.prepare(`SELECT COUNT(*) as c FROM inventory WHERE deleted_at IS NULL AND catalogue_source = 'owner_added'`).get() as { c: number }).c;
+  const totalInv = (db.prepare(`SELECT COUNT(*) as c FROM inventory WHERE deleted_at IS NULL`).get() as { c: number }).c;
+  const connCount = (db.prepare(`SELECT COUNT(*) as c FROM supplier_connections`).get() as { c: number }).c;
+  const supCount = (db.prepare(`SELECT COUNT(*) as c FROM suppliers WHERE deleted_at IS NULL`).get() as { c: number }).c;
+  const row = db.prepare(`SELECT onboarding_step FROM users WHERE id = ?`).get(user.id) as { onboarding_step?: number } | undefined;
+  res.json({
+    step: Number(row?.onboarding_step || 1),
+    shopProfileCompleted: Boolean(getSetting('shop_name')),
+    ownerAddedProducts: productCount,
+    totalInventoryItems: totalInv,
+    suppliersAvailable: supCount,
+    connectionsCount: connCount,
+    completed: getSetting('onboarding_completed') === 'true',
+  });
+});
+
+app.put('/api/onboarding/progress', (req, res) => {
+  const b = (req.body || {}) as { step?: number; completed?: boolean };
+  if (b.step !== undefined && req.authUser?.id) {
+    db.prepare(`UPDATE users SET onboarding_step = ? WHERE id = ?`).run(Number(b.step), req.authUser.id);
+  }
+  if (b.completed !== undefined) {
+    setSetting('onboarding_completed', b.completed ? 'true' : 'false');
+  }
+  res.json({ ok: true });
+});
+
+app.get('/api/marketplace/contractors', requireAuth, (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+  const city = typeof req.query.city === 'string' ? req.query.city : undefined;
+  const verifiedOnly = req.query.verified === 'true';
+  res.json({ contractors: listContractorsDirectory({ q, city, verifiedOnly }) });
+});
+
+app.get('/api/marketplace/contractors/:id', requireAuth, (req, res) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const profile = getContractorFullProfile(id);
+  if (!profile) {
+    res.status(404).json({ error: 'Contractor / wholesaler profile not found.' });
+    return;
+  }
+  res.json(profile);
+});
+
+app.get('/api/marketplace/products', requireAuth, (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+  const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+  const city = typeof req.query.city === 'string' ? req.query.city : undefined;
+  const pinCode = typeof req.query.pin_code === 'string' ? req.query.pin_code : undefined;
+  res.json({ listings: searchMarketplaceProducts({ q, category, city, pinCode }) });
+});
+
+app.get('/api/godowns', requireAuth, (req, res) => {
+  const supId = typeof req.query.supplier_id === 'string' ? req.query.supplier_id : req.authUser?.supplier_id || 'SUP-01';
+  res.json(listLocationsForSupplier(supId));
+});
+
+app.post('/api/godowns', requireRole('supplier', 'receiver'), (req, res) => {
+  const supId = req.authUser?.supplier_id || 'SUP-01';
+  const b = (req.body || {}) as Record<string, unknown>;
+  if (!b.location_name || !b.city) {
+    res.status(400).json({ error: 'Location name and city are required.' });
+    return;
+  }
+  const location = createWholesaleLocation({
+    supplier_id: supId,
+    location_name: String(b.location_name),
+    location_type: String(b.location_type || 'Godown'),
+    address_line: String(b.address_line || ''),
+    city: String(b.city),
+    district: String(b.district || ''),
+    state: String(b.state || 'Telangana'),
+    pin_code: String(b.pin_code || ''),
+    contact_person: String(b.contact_person || req.authUser?.display_name || ''),
+    phone: String(b.phone || req.authUser?.phone || ''),
+    operating_hours: String(b.operating_hours || '7:00 AM - 8:00 PM'),
+    delivery_coverage: String(b.delivery_coverage || ''),
+    delivery_charge: Number(b.delivery_charge || 0),
+    est_delivery_time: String(b.est_delivery_time || 'Same day'),
+  });
+  res.status(201).json({ location });
+});
+
+app.post('/api/godowns/transfer', requireRole('supplier', 'receiver'), (req, res) => {
+  const supId = req.authUser?.supplier_id || 'SUP-01';
+  const b = (req.body || {}) as {
+    from_location_id?: string;
+    to_location_id?: string;
+    catalog_id?: string;
+    quantity?: number;
+    notes?: string;
+  };
+  if (!b.from_location_id || !b.to_location_id || !b.catalog_id || !b.quantity) {
+    res.status(400).json({ error: 'Source godown, destination godown, product SKU, and quantity are required.' });
+    return;
+  }
+  const result = transferGodownStock({
+    supplier_id: supId,
+    from_location_id: b.from_location_id,
+    to_location_id: b.to_location_id,
+    catalog_id: b.catalog_id,
+    quantity: Number(b.quantity),
+    notes: b.notes,
+  });
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.status(201).json(result);
+});
+
+app.post('/api/godowns/catalog', requireRole('supplier', 'receiver'), (req, res) => {
+  const supId = req.authUser?.supplier_id || 'SUP-01';
+  const b = (req.body || {}) as Record<string, unknown>;
+  if (!b.product_name || !b.purchase_rate) {
+    res.status(400).json({ error: 'Product name and wholesale price are required.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const catId = `SC-${supId}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+  const invMatch = db
+    .prepare(`SELECT id FROM inventory WHERE deleted_at IS NULL AND LOWER(name) LIKE LOWER(?) LIMIT 1`)
+    .get(`%${String(b.product_name).trim()}%`) as { id: string } | undefined;
+  const invId = invMatch?.id || 'INV-0006';
+  const locId = String(b.location_id || '');
+  const availQty = Number(b.available_stock || 100);
+  db.prepare(`
+    INSERT INTO supplier_catalog (
+      id, supplier_id, inventory_id, brand, product_name, variant, pack_size, unit, moq,
+      purchase_rate, mrp, available_stock, location_id, offer_text, barcode, sku, category, delivery_charge, in_stock, is_demo, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
+  `).run(
+    catId,
+    supId,
+    invId,
+    String(b.brand || 'Generic').trim(),
+    String(b.product_name).trim(),
+    String(b.variant || '').trim(),
+    String(b.pack_size || '1 unit').trim(),
+    String(b.unit || 'packets').trim(),
+    Number(b.moq || 1),
+    Number(b.purchase_rate),
+    b.mrp !== undefined ? Number(b.mrp) : null,
+    availQty,
+    locId,
+    String(b.offer_text || ''),
+    String(b.barcode || ''),
+    String(b.sku || ''),
+    String(b.category || 'Grocery'),
+    Number(b.delivery_charge || 0),
+    now
+  );
+  if (locId) {
+    db.prepare(`
+      INSERT OR REPLACE INTO location_stock (id, location_id, supplier_id, catalog_id, available_qty, reserved_qty, updated_at)
+      VALUES (?, ?, ?, ?, ?, 0, ?)
+    `).run(`LS-${crypto.randomUUID().slice(0, 6)}`, locId, supId, catId, availQty, now);
+  }
+  res.status(201).json({ entry: db.prepare(`SELECT * FROM supplier_catalog WHERE id = ?`).get(catId) });
+});
+
+app.get('/api/connections', requireAuth, (req, res) => {
+  const supId = req.authUser!.role === 'shopkeeper' ? undefined : req.authUser!.supplier_id || 'SUP-01';
+  res.json({ connections: listConnections(supId) });
+});
+
+app.post('/api/connections', requireRole('shopkeeper'), (req, res) => {
+  const b = (req.body || {}) as { supplier_id?: string; notes?: string; is_favourite?: boolean };
+  if (!b.supplier_id) {
+    res.status(400).json({ error: 'supplier_id is required.' });
+    return;
+  }
+  const connection = createOrToggleConnection({
+    shopkeeper_user_id: req.authUser?.id,
+    shop_name: req.authUser?.org_name || getSetting('shop_name') || 'Sri Lakshmi Kirana',
+    supplier_id: b.supplier_id,
+    notes: b.notes,
+    is_favourite: b.is_favourite,
+  });
+  res.status(201).json({ connection });
+});
+
+app.post('/api/connections/:id/respond', requireRole('supplier', 'receiver'), (req, res) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const st = (req.body as { status?: string })?.status === 'Rejected' ? 'Rejected' : 'Accepted';
+  res.json({ connection: respondConnection(id, st) });
+});
+
+app.get('/api/quotations', requireAuth, (req, res) => {
+  const supId = req.authUser!.role === 'shopkeeper' ? undefined : req.authUser!.supplier_id || 'SUP-01';
+  res.json({ quotations: listQuotations(supId) });
+});
+
+app.post('/api/quotations', requireRole('shopkeeper'), (req, res) => {
+  const b = (req.body || {}) as {
+    supplier_id?: string;
+    location_id?: string;
+    items?: Array<{ brand?: string; item_name: string; quantity: number; unit: string }>;
+    notes?: string;
+  };
+  if (!b.supplier_id || !Array.isArray(b.items) || b.items.length === 0) {
+    res.status(400).json({ error: 'Supplier and at least one item are required.' });
+    return;
+  }
+  const quotation = createQuotationRequest({
+    shopkeeper_user_id: req.authUser?.id,
+    shop_name: req.authUser?.org_name || getSetting('shop_name') || 'Sri Lakshmi Kirana',
+    supplier_id: b.supplier_id,
+    location_id: b.location_id,
+    items: b.items,
+    notes: b.notes,
+  });
+  res.status(201).json({ quotation });
+});
+
+app.post('/api/quotations/:id/respond', requireAuth, (req, res) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const b = (req.body || {}) as { status?: 'Quoted' | 'Rejected' | 'Accepted'; quoted_total?: number; supplier_reply?: string };
+  res.json({ quotation: respondQuotation(id, { status: b.status || 'Quoted', quoted_total: b.quoted_total, supplier_reply: b.supplier_reply }) });
+});
+
+app.get('/api/batches', (req, res) => {
+  const filter = typeof req.query.filter === 'string' ? req.query.filter : 'all';
+  try {
+    syncCategoryExpiryNotifications();
+  } catch {
+    // ignore
+  }
+  res.json(listProductBatches(filter));
+});
+
+app.get('/api/expiry-rules', (_req, res) => {
+  res.json({ rules: listExpiryRules() });
+});
+
+app.put('/api/expiry-rules', requireAuth, (req, res) => {
+  const b = (req.body || {}) as { category_key?: string; alert_days_before?: number; label?: string };
+  if (!b.category_key || !b.alert_days_before || Number(b.alert_days_before) < 1) {
+    res.status(400).json({ error: 'category_key and alert_days_before (>=1) are required.' });
+    return;
+  }
+  const rules = upsertExpiryRule(b.category_key, Number(b.alert_days_before), b.label);
+  syncCategoryExpiryNotifications();
+  res.json({ ok: true, rules });
+});
+
+app.post('/api/batches', (req, res) => {
+  const b = (req.body || {}) as {
+    inventory_id?: string;
+    batch_number?: string;
+    quantity?: number;
+    expiry_date?: string;
+    expiry_time?: string;
+    purchase_date?: string;
+    purchase_price?: number;
+    supplier_name?: string;
+  };
+  if (!b.inventory_id || !b.batch_number || !b.quantity || !b.expiry_date) {
+    res.status(400).json({ error: 'Product, batch number, quantity, and expiry date are required.' });
+    return;
+  }
+  const batch = addProductBatch({
+    inventory_id: b.inventory_id,
+    batch_number: b.batch_number,
+    quantity: Number(b.quantity),
+    expiry_date: b.expiry_date,
+    expiry_time: b.expiry_time,
+    purchase_date: b.purchase_date,
+    purchase_price: b.purchase_price !== undefined ? Number(b.purchase_price) : undefined,
+    supplier_name: b.supplier_name,
+  });
+  res.status(201).json({ batch });
+});
+
+app.post('/api/batches/:id/action', (req, res) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const b = (req.body || {}) as { action?: 'clearance' | 'damaged' | 'expired'; notes?: string };
+  if (!b.action || !['clearance', 'damaged', 'expired'].includes(b.action)) {
+    res.status(400).json({ error: 'Invalid batch action.' });
+    return;
+  }
+  const batch = updateBatchStatus(id, b.action, b.notes);
+  if (!batch) {
+    res.status(404).json({ error: 'Batch not found.' });
+    return;
+  }
+  res.json({ ok: true, batch });
+});
+
+app.get('/api/reports/daily-summary', (_req, res) => {
+  res.json({ summary: getDailyBusinessSummary() });
+});
+
+app.post('/api/sales/eod-reconcile', (req, res) => {
+  const b = (req.body || {}) as {
+    entries?: Array<{
+      inventory_id: string;
+      physical_qty: number;
+      reason: 'missed_sale' | 'damage' | 'expiry' | 'personal_use' | 'supplier_discrepancy' | 'other';
+      notes?: string;
+    }>;
+  };
+  if (!Array.isArray(b.entries) || b.entries.length === 0) {
+    res.status(400).json({ error: 'Provide at least one stock reconciliation entry.' });
+    return;
+  }
+  const out = recordEodReconciliation({ entries: b.entries, actor_name: req.authUser?.display_name });
+  res.status(201).json(out);
 });
 
 const DIST_DIR = path.resolve(process.cwd(), 'dist');

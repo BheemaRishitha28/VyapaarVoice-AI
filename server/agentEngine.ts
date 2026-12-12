@@ -325,9 +325,10 @@ export async function runAutonomousAgentTurn(params: {
   const responseStyle = getSetting('response_style') || 'Short';
 
   const systemInstruction = `You are VyapaarVoice AI, a fast autonomous business manager for Indian kirana shops.
-Mode: ${autonomyMode}. Style: ${responseStyle}. Target Language: ${langMeta.name} (${langMeta.code}).
-Context: lastItem=${mem.lastMentionedItem || 'none'}, lastList=[${(mem.lastListedItems || []).slice(0, 5).join(', ')}], pendingOrder=${latestReq?.id || 'none'}, pendingSale=${latestSaleDraft?.id || 'none'}.
+Mode: ${autonomyMode}. Style: ${responseStyle}. Reply Language: ${langMeta.name} (${langMeta.code}).
 Rules:
+0. LANGUAGE: Always respond in the exact language of the owner's latest message (${langMeta.name}). When the user writes or speaks English, reply strictly in English (never switch to Telugu unless the user wrote/spoke Telugu).
+Context: lastItem=${mem.lastMentionedItem || 'none'}, lastList=[${(mem.lastListedItems || []).slice(0, 5).join(', ')}], pendingOrder=${latestReq?.id || 'none'}, pendingSale=${latestSaleDraft?.id || 'none'}.
 1. Call the single most appropriate tool immediately; when checking low stock and ordering in one prompt ("stock entha undi? low unte 20 kg order cheyyi"), call search_catalogue then immediately call create_purchase_draft if low.
 2. If pendingOrder != none and the owner replies affirmatively ("Avunu", "Avunu confirm", "Yes", "Confirm", "Ok"), ALWAYS call confirm_purchase_order(request_id="${latestReq?.id || ''}", owner_confirmed=true) immediately! If pendingSale != none and the owner replies affirmatively, call confirm_sale(sale_draft_id="${latestSaleDraft?.id || ''}", owner_confirmed=true).
 3. For voice Quick Sales ("5 Parle-G packets and 2 kg sugar sold"), call prepare_sale FIRST (never deduct stock before confirmation!) and ask a brief confirmation.
@@ -749,23 +750,58 @@ function runLocalContextFallback(
     }
     return String(res.error || 'Could not update khata.');
   }
+  if (/\b(daily|today)\b.*\b(summary|report)\b|ఈరోజు వ్యాపార సారాంశం|వ్యాపార సారాంశం/i.test(lower)) {
+    const sum = call('get_daily_summary', {});
+    return `Daily Summary (${sum.date}): Sales ₹${sum.totalSales} (${sum.billCount} bills) · Cash ₹${sum.cashCollections} · UPI ₹${sum.upiCollections} · Pending ₹${sum.pendingPayments} · Low stock: ${sum.lowStockCount} · Expiring soon: ${sum.expiringSoonCount}.`;
+  }
   if (/\b(today|daily|weekly)\b/i.test(lower) && /\b(sale|sales)\b/i.test(lower)) {
     const res = call('get_sales_summary', {});
     return `Today's sales: ₹${res.today_revenue} (${res.today_transactions} bills, ${res.today_units} units). This week: ₹${res.week_revenue}.`;
   }
-  if (/\b(sold|sale|ichanu|ammanu)\b/i.test(lower)) {
-    const custM = text.match(/^([A-Za-z]+)\s+ki\b/i);
-    const cleaned = text.replace(/\b(sold|sale|ichanu|ammanu)\b/gi, '').trim();
-    const parts = cleaned.split(/\s+and\s+|,\s*/i).map((s) => s.trim()).filter(Boolean);
-    const parsedItems: Array<Record<string, unknown>> = [];
-    for (const seg of parts) {
-      const qtyM = seg.match(/(\d+(?:\.\d+)?)\s*(kg|packets|packs|l|pcs)?/i);
+
+  // Smart Billing & Batch Multi-Customer Voice Entry (English, Telugu, Tanglish + Price-based matching)
+  const WORD_NUMS: Record<string, number> = {
+    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+    okati: 1, rendu: 2, mudu: 3, moodu: 3, nalugu: 4, aidu: 5, aaru: 6, edu: 7, enimidi: 8, tommidi: 9, padi: 10,
+    ఒక: 1, ఒకటి: 1, ఒక్క: 1, రెండు: 2, మూడు: 3, నాలుగు: 4, ఐదు: 5, పది: 10,
+  };
+  const TELUGU_ITEM_SYNONYMS: Array<[RegExp, string]> = [
+    [/సబ్బులు|సబ్బు|sabbu|soap/gi, 'soap'],
+    [/షాంపూలు|షాంపూ|shampoo|sachet/gi, 'shampoo'],
+    [/బిస్కెట్లు|బిస్కెట్|biscuit/gi, 'biscuit'],
+    [/పాలు|milk/gi, 'milk'],
+    [/చక్కెర|పపంచదార|panchadara|sugar/gi, 'sugar'],
+    [/బియ్యం|biyyam|rice/gi, 'rice'],
+  ];
+  const parseSaleSegment = (rawSeg: string): Array<Record<string, unknown>> => {
+    const out: Array<Record<string, unknown>> = [];
+    const clauses = rawSeg.split(/\s+and\s+|,\s*|మరియు/i).map((c) => c.trim()).filter(Boolean);
+    for (const clause of clauses) {
+      let norm = clause;
+      for (const [rx, eng] of TELUGU_ITEM_SYNONYMS) norm = norm.replace(rx, ` ${eng} `);
+      for (const [word, n] of Object.entries(WORD_NUMS)) {
+        norm = norm.replace(new RegExp(`(^|\\s)${word}(\\s|$)`, 'gi'), `$1${n}$2`);
+      }
+      const priceM = norm.match(/(?:₹\s*(\d+)|(\d+)\s*(?:rupees|rupee|rs|రూపాయల|రూపాయి))/i);
+      const unitPriceHint = priceM ? Number(priceM[1] || priceM[2]) : undefined;
+      const withoutPrice = priceM ? norm.replace(priceM[0], ' ') : norm;
+      const qtyM = withoutPrice.match(/(\d+(?:\.\d+)?)\s*(kg|packets|packs|l|pcs|pieces)?/i);
       const qty = qtyM ? Number(qtyM[1]) : 1;
       const unitHint = qtyM?.[2] ? qtyM[2] : undefined;
-      const prodText = seg.replace(/(\d+(?:\.\d+)?)\s*(kg|packets|packs|l|pcs)?/i, '').trim() || seg;
+      let prodText = withoutPrice
+        .replace(/(\d+(?:\.\d+)?)\s*(kg|packets|packs|l|pcs|pieces)?/i, ' ')
+        .replace(/\b(calculate|the|bill|total|sold|sale|bought|add|ammanu|ichanu|cheyyi|cheyyandi|అమ్మకానికి|చేర్చు|చేర్చండి|first|second|customer|packet|sachets)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!prodText) prodText = withoutPrice;
+
+      if (unitPriceHint) {
+        out.push({ item_name: prodText, quantity: qty, unit: unitHint, unit_price_hint: unitPriceHint });
+        continue;
+      }
       const m = matchProductDeterministically({ itemName: prodText });
       if (m.matched && m.product) {
-        parsedItems.push({
+        out.push({
           brand: String(m.product.brand),
           item_name: String(m.product.name),
           quantity: qty,
@@ -773,6 +809,35 @@ function runLocalContextFallback(
         });
       }
     }
+    return out;
+  };
+
+  if (/\bfirst customer\b.*\bsecond customer\b/i.test(lower)) {
+    const firstMatch = text.match(/first customer\s*(?:bought|took|:)?\s*([^.]+)/i);
+    const secondMatch = text.match(/second customer\s*(?:bought|took|:)?\s*([^.]+)/i);
+    const drafts: string[] = [];
+    if (firstMatch) {
+      const items1 = parseSaleSegment(firstMatch[1]);
+      if (items1.length > 0) {
+        const d1 = call('prepare_sale', { items: items1, customer_name: 'Customer 1' });
+        if (d1.prepared) drafts.push(`Customer 1 (${d1.sale_draft_id}): ₹${(d1.draft as Record<string, unknown>).total_amount}`);
+      }
+    }
+    if (secondMatch) {
+      const items2 = parseSaleSegment(secondMatch[1]);
+      if (items2.length > 0) {
+        const d2 = call('prepare_sale', { items: items2, customer_name: 'Customer 2' });
+        if (d2.prepared) drafts.push(`Customer 2 (${d2.sale_draft_id}): ₹${(d2.draft as Record<string, unknown>).total_amount}`);
+      }
+    }
+    if (drafts.length > 0) {
+      return `Created ${drafts.length} separate customer bill drafts: ${drafts.join(' | ')}. Review and confirm each bill separately.`;
+    }
+  }
+
+  if (/\b(sold|sale|ichanu|ammanu|calculate.*bill|rupees|rupee|soaps|shampoos)\b|అమ్మకానికి|చేర్చు|సబ్బులు|షాంపూలు/i.test(text)) {
+    const custM = text.match(/^([A-Za-z]+)\s+ki\b/i);
+    const parsedItems = parseSaleSegment(text);
     if (parsedItems.length > 0) {
       const res = call('prepare_sale', {
         items: parsedItems,
@@ -992,7 +1057,7 @@ export async function analyzeProductImage(
   mimeType = 'image/jpeg'
 ): Promise<{
   available: boolean;
-  suggestion: { name: string; brand: string; category: string; pack_size: string; unit: string } | null;
+  suggestion: { barcode?: string; name: string; brand: string; category: string; pack_size: string; unit: string } | null;
   message: string;
 }> {
   const apiKey = getGeminiApiKey();
@@ -1000,7 +1065,7 @@ export async function analyzeProductImage(
     return {
       available: false,
       suggestion: null,
-      message: 'Photo attached. AI image identification unavailable in Demo mode — enter product name, quantity, and prices manually.',
+      message: 'Photo attached. AI image identification unavailable in Demo mode — enter barcode/product details manually.',
     };
   }
   const cleanB64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
@@ -1015,7 +1080,7 @@ export async function analyzeProductImage(
           parts: [
             { inlineData: { data: cleanB64, mimeType } },
             {
-              text: 'Identify this retail kirana/grocery product from the photo. Return ONLY raw JSON with keys: name, brand, category, pack_size, unit (one of pieces, packets, kg, grams, litres, bottles, boxes). NEVER guess or return stock quantity, price, or barcode numbers.',
+              text: 'Inspect this camera frame of a retail kirana/grocery item or barcode. Return ONLY raw JSON with keys: barcode (exact digits printed under any visible barcode, or empty string if none), name, brand, category, pack_size, unit (one of pieces, packets, kg, grams, litres, bottles, boxes). NEVER guess or invent stock quantity, selling price, or barcode digits not clearly visible.',
             },
           ],
         },
@@ -1023,29 +1088,33 @@ export async function analyzeProductImage(
       config: { responseMimeType: 'application/json', thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
     });
     const parsed = JSON.parse(response.text || '{}') as Record<string, string>;
-    if (!parsed.name) {
+    const barcodeStr = String(parsed.barcode || '').replace(/[^\dA-Za-z-]/g, '').trim();
+    if (!parsed.name && !barcodeStr) {
       return {
         available: true,
         suggestion: null,
-        message: 'Photo attached, but no clear product label was detected. Please fill details below.',
+        message: 'Camera frame captured, but no clear barcode digits or product label were detected. Hold closer or type barcode manually.',
       };
     }
     return {
       available: true,
       suggestion: {
+        ...(barcodeStr ? { barcode: barcodeStr } : {}),
         name: String(parsed.name || '').trim(),
         brand: String(parsed.brand || 'Generic').trim(),
         category: String(parsed.category || 'Grains & Staples').trim(),
         pack_size: String(parsed.pack_size || '1 unit').trim(),
         unit: String(parsed.unit || 'packets').trim(),
       },
-      message: 'Identified product label from photo. Verify and enter quantity and prices before saving.',
+      message: barcodeStr
+        ? `Detected barcode ${barcodeStr}${parsed.name ? ` (${parsed.brand || ''} ${parsed.name})` : ''}.`
+        : 'Identified product label from camera. Verify details before saving.',
     };
   } catch {
     return {
       available: false,
       suggestion: null,
-      message: 'Photo attached. Could not analyze image automatically — enter product details below.',
+      message: 'Camera frame captured. Could not analyze image automatically — enter product/barcode details below.',
     };
   }
 }

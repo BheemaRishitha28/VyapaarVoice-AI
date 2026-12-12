@@ -218,7 +218,7 @@ export const KhataInvoicesPage: React.FC<KhataInvoicesPageProps> = ({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <div className="mono" style={{ fontWeight: 700 }}>{selectedInvoice.invoice_no}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Sri Lakshmi Kirana & General Store · Tax Invoice</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Sri Lakshmi Kirana · Tax Invoice</div>
                   </div>
                   <GlassButton size="sm" variant="secondary" onClick={() => window.print()}>
                     <Printer size={14} /> Print / PDF

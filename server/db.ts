@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SEED_BRANDS, SEED_PRODUCTS, SEED_SUPPLIERS } from './seedCatalog.js';
+import { initEcosystemSchema } from './ecosystem.js';
 
 export const eventBus = new EventEmitter();
 eventBus.setMaxListeners(50);
@@ -12,13 +13,15 @@ export function emitRealtimeEvent(type: string, data: Record<string, unknown> = 
   eventBus.emit('event', { type, ...data, timestamp: new Date().toISOString() });
 }
 
-function hashSeedPassword(password: string): string {
+export function hashSeedPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 64).toString('hex');
   return `${salt}:${derived}`;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.VYAPAAR_DATA_DIR?.trim()
+  ? path.resolve(process.env.VYAPAAR_DATA_DIR.trim())
+  : path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -29,7 +32,7 @@ export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 
-function ensureColumn(table: string, column: string, definition: string): void {
+export function ensureColumn(table: string, column: string, definition: string): void {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
@@ -257,7 +260,7 @@ export function initDatabase(): void {
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('shopkeeper', 'receiver')),
+      role TEXT NOT NULL CHECK(role IN ('shopkeeper', 'supplier', 'receiver')),
       display_name TEXT NOT NULL,
       org_name TEXT NOT NULL DEFAULT '',
       supplier_id TEXT,
@@ -416,7 +419,7 @@ export function initDatabase(): void {
       id TEXT PRIMARY KEY,
       purchase_request_id TEXT,
       shop_id TEXT,
-      shop_name TEXT NOT NULL DEFAULT 'Sri Lakshmi Kirana & General Store',
+      shop_name TEXT NOT NULL DEFAULT 'Sri Lakshmi Kirana',
       supplier_id TEXT,
       supplier_name TEXT NOT NULL DEFAULT '',
       direction TEXT NOT NULL DEFAULT 'shopkeeper_to_supplier',
@@ -502,13 +505,14 @@ export function initDatabase(): void {
   seedInitialData();
   ensureExtendedKiranaFeatures();
   ensurePaymentsAndWhatsApp();
+  initEcosystemSchema({ db, ensureColumn, hashSeedPassword, recordStockMovement, emitRealtimeEvent });
 }
 
 function seedInitialData(): void {
   const now = new Date().toISOString();
 
   const defaultSettings: Record<string, string> = {
-    shop_name: 'Sri Lakshmi Kirana & General Store',
+    shop_name: 'Sri Lakshmi Kirana',
     owner_name: 'Ramesh Gupta',
     owner_phone: '+91 98480 22334',
     shop_location: 'Madhapur, Hyderabad',
@@ -516,10 +520,10 @@ function seedInitialData(): void {
     currency: 'INR',
     default_unit: 'kg',
     account_email: 'ramesh@srilakshmikirana.in',
-    default_language: 'te-IN',
+    default_language: 'en-IN',
     ui_language: 'en-IN',
-    input_language: 'te-IN',
-    spoken_language: 'te-IN',
+    input_language: 'en-IN',
+    spoken_language: 'en-IN',
     supported_languages: JSON.stringify(['te-IN', 'en-IN', 'hi-IN', 'ta-IN', 'mr-IN']),
     auto_language_detect: 'true',
     voice_name: 'Aoede',
@@ -568,6 +572,20 @@ function seedInitialData(): void {
   db.prepare(
     `UPDATE app_settings SET value = ?, updated_at = ? WHERE key = 'reasoning_model' AND value = 'gemini-2.5-flash'`
   ).run(process.env.GEMINI_REASONING_MODEL || 'gemini-3.5-flash-lite', now);
+  db.prepare(`UPDATE app_settings SET value = 'Sri Lakshmi Kirana', updated_at = ? WHERE key = 'shop_name' AND value LIKE '%Sri Lakshmi Kirana & General Store%'`).run(now);
+  db.prepare(`UPDATE users SET org_name = 'Sri Lakshmi Kirana' WHERE org_name LIKE '%Sri Lakshmi Kirana & General Store%'`).run();
+  db.prepare(`UPDATE receivers SET shop_name = 'Sri Lakshmi Kirana' WHERE shop_name LIKE '%Sri Lakshmi Kirana & General Store%'`).run();
+  db.prepare(`UPDATE payments SET shop_name = 'Sri Lakshmi Kirana' WHERE shop_name LIKE '%Sri Lakshmi Kirana & General Store%'`).run();
+  db.prepare(`UPDATE purchase_requests SET receiver_name = 'Sri Lakshmi Kirana' WHERE receiver_name LIKE '%Sri Lakshmi Kirana & General Store%'`).run();
+  db.prepare(`UPDATE purchase_requests SET delivery_address = REPLACE(delivery_address, 'Sri Lakshmi Kirana & General Store', 'Sri Lakshmi Kirana') WHERE delivery_address LIKE '%Sri Lakshmi Kirana & General Store%'`).run();
+  db.prepare(`UPDATE notifications SET message = REPLACE(message, 'Sri Lakshmi Kirana & General Store', 'Sri Lakshmi Kirana') WHERE message LIKE '%Sri Lakshmi Kirana & General Store%'`).run();
+  db.prepare(`UPDATE whatsapp_accounts SET display_name = 'Ramesh Gupta · Sri Lakshmi Kirana' WHERE display_name LIKE '%Sri Lakshmi Kirana & General Store%'`).run();
+  db.prepare(`UPDATE activity_log SET details = REPLACE(details, 'Sri Lakshmi Kirana & General Store', 'Sri Lakshmi Kirana') WHERE details LIKE '%Sri Lakshmi Kirana & General Store%'`).run();
+  if (getSetting('ui_language') === 'en-IN' && getSetting('input_language') === 'te-IN') {
+    setSetting('input_language', 'en-IN');
+    setSetting('spoken_language', 'en-IN');
+    setSetting('default_language', 'en-IN');
+  }
 
   // Seed Receivers (Demo default shop receiver + second branch for voice destination switching)
   const recCount = (db.prepare('SELECT COUNT(*) as cnt FROM receivers WHERE deleted_at IS NULL').get() as { cnt: number }).cnt;
@@ -582,7 +600,7 @@ function seedInitialData(): void {
     insertRec.run(
       'REC-01',
       'Ramesh Gupta',
-      'Sri Lakshmi Kirana & General Store',
+      'Sri Lakshmi Kirana',
       '9848022334',
       '9848022335',
       'ramesh@srilakshmikirana.in',
@@ -851,7 +869,7 @@ function seedInitialData(): void {
       INSERT OR IGNORE INTO users (id, email, password_hash, role, display_name, org_name, supplier_id, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    insUser.run('USR-SHOP-1', 'shopkeeper@demo.com', pwHash, 'shopkeeper', 'Ramesh Gupta', 'Sri Lakshmi Kirana & General Store', null, now);
+    insUser.run('USR-SHOP-1', 'shopkeeper@demo.com', pwHash, 'shopkeeper', 'Ramesh Gupta', 'Sri Lakshmi Kirana', null, now);
     insUser.run('USR-REC-1', 'receiver@demo.com', pwHash, 'receiver', 'Sri Traders Godown Manager', 'Sri Traders & Linked Godowns', null, now);
     insUser.run('USR-REC-2', 'lakshmi.mill@demo.com', pwHash, 'receiver', 'Lakshmi Rice Mill Dispatch', 'Lakshmi Rice Mill', 'SUP-07', now);
     insUser.run('USR-REC-3', 'balaji.godown@demo.com', pwHash, 'receiver', 'Balaji Godown Ops', 'Balaji Godown', 'SUP-08', now);
@@ -1709,11 +1727,11 @@ export function ensurePaymentsAndWhatsApp(): void {
       const amt = Number(po.paid_amount || po.total_amount || 0);
       if (amt <= 0) continue;
       const st = String(po.payment_status) === 'Paid' ? 'Completed' : 'Partially Paid';
-      insPay.run(
+        insPay.run(
         `TXN-${1000 + idx}`,
         String(po.id),
         'USER-SHOP-01',
-        'Sri Lakshmi Kirana & General Store',
+        'Sri Lakshmi Kirana',
         po.supplier_id ? String(po.supplier_id) : null,
         String(po.supplier_name || 'Sri Traders'),
         amt,
@@ -1739,7 +1757,7 @@ export function ensurePaymentsAndWhatsApp(): void {
         'TXN-1001',
         firstPr ? String(firstPr.id) : null,
         'USER-SHOP-01',
-        'Sri Lakshmi Kirana & General Store',
+        'Sri Lakshmi Kirana',
         firstPr?.supplier_id ? String(firstPr.supplier_id) : 'SUP-01',
         firstPr ? String(firstPr.supplier_name) : 'Sri Traders',
         1250,
@@ -1758,7 +1776,7 @@ export function ensurePaymentsAndWhatsApp(): void {
         'TXN-1002',
         null,
         'USER-SHOP-01',
-        'Sri Lakshmi Kirana & General Store',
+        'Sri Lakshmi Kirana',
         'SUP-02',
         'Lakshmi Rice Mill',
         950,

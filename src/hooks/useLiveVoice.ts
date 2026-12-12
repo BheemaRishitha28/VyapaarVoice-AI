@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getAuthToken } from '../api/client';
 import { isMicrophoneSupported, LiveAudioEngine } from '../audio/liveAudio';
-import type { LatencyMetrics, PurchaseRequest, TranscriptMessage, VoiceState } from '../types';
+import type { LatencyMetrics, PurchaseRequest, TranscriptMessage, UserRole, VoiceState } from '../types';
 
 function formatMicError(err: unknown): string {
   if (err && typeof err === 'object' && 'name' in err) {
@@ -25,7 +25,7 @@ export interface VoiceSessionOptions {
   voiceOutputEnabled?: boolean;
   autoPlaySpeech?: boolean;
   spokenLanguage?: string;
-  role?: 'shopkeeper' | 'receiver';
+  role?: UserRole;
 }
 
 export function useLiveVoice(
@@ -40,7 +40,7 @@ export function useLiveVoice(
   const [audioLevel, setAudioLevel] = useState(0);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [latencyMetrics, setLatencyMetrics] = useState<LatencyMetrics | null>(null);
-  const [detectedLanguage, setDetectedLanguage] = useState<string>('te-IN');
+  const [detectedLanguage, setDetectedLanguage] = useState<string>(options?.spokenLanguage || 'en-IN');
   const [activeVoice, setActiveVoice] = useState<string>('Aoede');
   const [error, setError] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TranscriptMessage[]>([]);
@@ -150,7 +150,14 @@ export function useLiveVoice(
         }
 
         if (socketGenRef.current !== myGen || ws.readyState !== WebSocket.OPEN) return;
-        ws.send(JSON.stringify({ type: 'start', sessionId: sessionIdRef.current, token: getAuthToken() }));
+        ws.send(
+          JSON.stringify({
+            type: 'start',
+            sessionId: sessionIdRef.current,
+            token: getAuthToken(),
+            languageCode: options?.spokenLanguage || 'en-IN',
+          })
+        );
       } catch (micErr) {
         clearConnectTimeout();
         if (socketGenRef.current !== myGen) return;
@@ -336,7 +343,7 @@ export function useLiveVoice(
       );
       void cleanupMedia();
     };
-  }, [cleanupMedia, clearConnectTimeout, detectedLanguage, onDataChanged, onPreferencesChanged, options?.autoPlaySpeech, options?.preferredMicId, options?.preferredSpeakerId, options?.voiceOutputEnabled]);
+  }, [cleanupMedia, clearConnectTimeout, detectedLanguage, onDataChanged, onPreferencesChanged, options?.autoPlaySpeech, options?.preferredMicId, options?.preferredSpeakerId, options?.spokenLanguage, options?.voiceOutputEnabled]);
 
   const endSession = useCallback(async () => {
     socketGenRef.current++;
@@ -461,7 +468,7 @@ export function useLiveVoice(
 
       try {
         const res =
-          options?.role === 'receiver'
+          options?.role === 'receiver' || options?.role === 'supplier'
             ? await api.receiverAgentCommand({
                 text: cleaned,
                 sessionId: sessionIdRef.current,
@@ -601,6 +608,36 @@ export function useLiveVoice(
     };
   }, [cleanupMedia, clearConnectTimeout]);
 
+  useEffect(() => {
+    if (!connected && options?.spokenLanguage) {
+      setDetectedLanguage(options.spokenLanguage);
+    }
+  }, [connected, options?.spokenLanguage]);
+
+  const resetVoiceState = useCallback(() => {
+    socketGenRef.current++;
+    clearConnectTimeout();
+    const ws = wsRef.current;
+    wsRef.current = null;
+    if (ws) {
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
+    void cleanupMedia();
+    setConnected(false);
+    setVoiceState('idle');
+    setError(null);
+    setTranscript([]);
+    setPartialTurn(null);
+    setActiveRequest(null);
+    setToolTrace([]);
+    setPendingApprovalPrompt(null);
+    sessionIdRef.current = `VV-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  }, [cleanupMedia, clearConnectTimeout]);
+
   return {
     voiceState,
     connected,
@@ -631,5 +668,6 @@ export function useLiveVoice(
     editActiveRequestQty,
     cancelActiveRequest,
     undoLastAction,
+    resetVoiceState,
   };
 }

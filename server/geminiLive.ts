@@ -155,13 +155,15 @@ export function attachLiveVoiceWebSocket(wss: WebSocketServer): void {
       const connectStartMs = Date.now();
       const liveModel = getSetting('live_model') || 'gemini-2.5-flash-native-audio-preview-12-2025';
       const voiceName = opts?.overrideVoice || getSetting('voice_name') || 'Aoede';
-      const shopName = getSetting('shop_name') || 'Sri Lakshmi Kirana & General Store';
-      const defaultLangCode = opts?.overrideLanguage || getSetting('spoken_language') || getSetting('default_language') || 'te-IN';
-      const inputLangCode = getSetting('input_language') || defaultLangCode;
+      const shopName = getSetting('shop_name') || 'Sri Lakshmi Kirana';
+      const defaultLangCode =
+        opts?.overrideLanguage ||
+        getSetting('spoken_language') ||
+        getSetting('ui_language') ||
+        getSetting('default_language') ||
+        'en-IN';
       const langMeta = resolveLanguageOption(defaultLangCode);
-      const inputMeta = resolveLanguageOption(inputLangCode);
       const langLabel = langMeta ? `${langMeta.name} (${langMeta.nativeName}, ${langMeta.code})` : defaultLangCode;
-      const inputLabel = inputMeta ? `${inputMeta.name} (${inputMeta.code})` : inputLangCode;
       const autoDetect = getSetting('auto_language_detect') !== 'false';
       const autonomyMode = getSetting('autonomy_mode') || 'trusted';
       const responseStyle = getSetting('response_style') || 'Short';
@@ -173,11 +175,18 @@ export function attachLiveVoiceWebSocket(wss: WebSocketServer): void {
           ? `\nResumed context:\n${recentTurns.slice(-4).map((t) => `${t.role}: ${t.text}`).join('\n')}`
           : '';
 
-      const langDirective = autoDetect
-        ? `Default spoken language: ${langLabel}; expected input: ${inputLabel}. If the shop owner speaks clearly in Telugu, Hindi, Tamil, English, or mixed Kirana terms, reply naturally in the same language; otherwise speak in ${langLabel}.`
-        : `STRICT SPOKEN LANGUAGE: Always speak replies in ${langLabel} even if input transcription has mixed loanwords.`;
+      const langDirective = !autoDetect
+        ? `STRICT SPOKEN LANGUAGE: Always transcribe and reply ONLY in ${langLabel}. Never switch languages or transliterate English into Kannada script.`
+        : defaultLangCode === 'en-IN'
+          ? `CRITICAL SCRIPT & LANGUAGE RULE:
+- Active language is English (en-IN). Transcribe English speech ONLY in standard English alphabet (A-Z, e.g. "I like to order onions") — NEVER transliterate English words into Kannada, Telugu, Hindi, or any Indic script.
+- Reply strictly in clear, concise spoken English unless the owner clearly speaks a full sentence in Telugu.`
+          : `CRITICAL SCRIPT & LANGUAGE RULE:
+- Configured language is ${langLabel}. Transcribe speech in English Latin alphabet (A-Z) whenever the owner speaks English, or in ${langMeta?.name || defaultLangCode} native script when speaking ${langMeta?.name || defaultLangCode}.
+- NEVER output Kannada or unrelated Indic script for English speech!
+- Always reply in the EXACT SAME language the owner just spoke in that turn.`;
 
-      const isReceiverRole = wsAuthUser?.role === 'receiver';
+      const isReceiverRole = wsAuthUser?.role === 'receiver' || wsAuthUser?.role === 'supplier';
       const systemPrompt = isReceiverRole
         ? `You are VyapaarVoice Receiver AI, fast voice operations manager for wholesale godown/mill "${wsAuthUser?.org_name || 'Sri Traders'}".
 ${langDirective}
@@ -477,7 +486,7 @@ CRITICAL BRAND, LIFECYCLE & SAFETY RULES:
         isClosing = false;
         activeSessionId = msg.sessionId || `VV-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
         await closeGeminiLive(false);
-        await connectLiveSession();
+        await connectLiveSession(msg.languageCode ? { overrideLanguage: msg.languageCode } : undefined);
         return;
       }
 

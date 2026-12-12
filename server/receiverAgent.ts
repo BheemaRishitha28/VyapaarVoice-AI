@@ -3,6 +3,7 @@ import type { AuthUser } from './auth.js';
 import { resolveLanguageOption } from './catalog.js';
 import { createNotification, db, emitRealtimeEvent, getGeminiApiKey, getSetting, logActivity } from './db.js';
 import { getFinancialReport, listPayments, recordPayment } from './payments.js';
+import { detectLanguageFromText } from './tools.js';
 
 export const receiverToolDeclarations: FunctionDeclaration[] = [
   {
@@ -240,7 +241,10 @@ export async function runReceiverAgentTurn(params: {
   const t0 = Date.now();
   const cleanText = params.text.trim();
   const apiKey = getGeminiApiKey();
-  const langCode = getSetting('spoken_language') || getSetting('ui_language') || 'te-IN';
+  const detectedLang = detectLanguageFromText(cleanText);
+  const langCode = getSetting('auto_language_detect') === 'false'
+    ? (getSetting('spoken_language') || getSetting('ui_language') || 'en-IN')
+    : detectedLang;
   const langMeta = resolveLanguageOption(langCode);
   const trace: Array<{ tool: string; args: Record<string, unknown>; result: Record<string, unknown> }> = [];
   let reply = '';
@@ -252,9 +256,9 @@ export async function runReceiverAgentTurn(params: {
       const model = getSetting('reasoning_model') || 'gemini-2.5-flash';
       const hist = receiverMem.get(params.sessionId) || [];
       const turnContents: Content[] = [...hist.slice(-6), { role: 'user', parts: [{ text: cleanText }] }];
-      const sysInst = `You are VyapaarVoice Receiver AI Assistant for wholesale godown/mill "${params.user?.org_name || 'Sri Traders'}".
-Understand English, Telugu, Hindi, and mixed commands. Reply concisely in ${langMeta?.name || 'Telugu'} (${langMeta?.code || langCode}).
-Use your tools strictly for Receiver data (incoming orders, dispatch queue, stock, shop balances, payments). Never invent figures.
+      const sysInst = `You are VyapaarVoice Supplier AI Assistant for wholesale godown/mill "${params.user?.org_name || 'Sri Traders'}".
+Always reply concisely in ${langMeta?.name || 'English'} (${langMeta?.code || langCode}) matching the user's message language. Never transliterate English into Kannada/Telugu script.
+Use your tools strictly for Supplier/Receiver data (incoming orders, dispatch queue, stock, shop balances, payments). Never invent figures.
 Ask explicit confirmation (confirmed=false first) before accepting/dispatching orders or recording payments unless the user explicitly confirmed.`;
 
       let resp = await ai.models.generateContent({

@@ -388,7 +388,7 @@ export const ReceiverPortalPage: React.FC<ReceiverPortalPageProps> = ({
                         {order.urgency && order.urgency !== 'Normal' && <GlassBadge tone="rose">{order.urgency}</GlassBadge>}
                       </div>
                       <div style={{ fontSize: 13, color: 'var(--text-slate)', marginTop: 4 }}>
-                        Shop: <strong>{order.receiver_name || 'Sri Lakshmi Kirana & General Store'}</strong> · Qty: <strong>{order.quantity} {order.unit}</strong>{' '}
+                        Shop: <strong>{order.receiver_name || 'Sri Lakshmi Kirana'}</strong> · Qty: <strong>{order.quantity} {order.unit}</strong>{' '}
                         {order.pack_size ? `(${order.pack_size})` : ''} · Supplier: <strong>{order.supplier_name}</strong>
                         {order.total_amount ? ` · ₹${order.total_amount}` : ''}
                       </div>
@@ -663,7 +663,7 @@ export const ReceiverPortalPage: React.FC<ReceiverPortalPageProps> = ({
                       <div className="mono" style={{ fontWeight: 700 }}>{o.id}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{o.item_name} ({o.quantity} {o.unit})</div>
                     </td>
-                    <td>{o.receiver_name || 'Sri Lakshmi Kirana & General Store'}</td>
+                    <td>{o.receiver_name || 'Sri Lakshmi Kirana'}</td>
                     <td>
                       <strong>₹{o.total_amount ?? 0}</strong>
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Paid: ₹{o.paid_amount ?? 0}</div>
@@ -790,7 +790,7 @@ export const ReceiverPortalPage: React.FC<ReceiverPortalPageProps> = ({
             <h2 style={{ fontSize: 20, fontWeight: 700 }}>Wholesale Invoice — {printOrder.id}</h2>
             <div style={{ fontSize: 13 }}>
               <strong>From:</strong> {printOrder.supplier_name}<br />
-              <strong>To:</strong> {printOrder.receiver_name || 'Sri Lakshmi Kirana & General Store'}<br />
+              <strong>To:</strong> {printOrder.receiver_name || 'Sri Lakshmi Kirana'}<br />
               <strong>Item:</strong> {printOrder.brand} {printOrder.item_name} ({printOrder.pack_size})<br />
               <strong>Quantity:</strong> {printOrder.quantity} {printOrder.unit}<br />
               <strong>Total Amount:</strong> ₹{printOrder.total_amount ?? 0}<br />

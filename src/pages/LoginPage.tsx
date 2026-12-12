@@ -20,6 +20,14 @@ interface LoginPageProps {
   initialRole?: UserRole;
 }
 
+const DEMO_EMAIL_ROLE: Record<string, UserRole> = {
+  'shopkeeper@demo.com': 'shopkeeper',
+  'contractor@demo.com': 'supplier',
+  'receiver@demo.com': 'receiver',
+  'lakshmi.mill@demo.com': 'receiver',
+  'balaji.godown@demo.com': 'receiver',
+};
+
 export const LoginPage: React.FC<LoginPageProps> = ({
   onLoginSuccess,
   onNavigateHome,
@@ -29,7 +37,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const { t } = useLanguage();
   const [role, setRole] = useState<UserRole>(initialRole);
   const [mode, setMode] = useState<'login' | 'forgot'>('login');
-  const [email, setEmail] = useState(initialRole === 'receiver' ? 'receiver@demo.com' : 'shopkeeper@demo.com');
+  const [email, setEmail] = useState(
+    initialRole === 'receiver'
+      ? 'receiver@demo.com'
+      : initialRole === 'supplier'
+        ? 'contractor@demo.com'
+        : 'shopkeeper@demo.com'
+  );
   const [password, setPassword] = useState('Demo@123');
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -42,7 +56,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setRole(nextRole);
     setError(null);
     setNotice(null);
-    setEmail(nextRole === 'shopkeeper' ? 'shopkeeper@demo.com' : 'receiver@demo.com');
+    setEmail(
+      nextRole === 'shopkeeper'
+        ? 'shopkeeper@demo.com'
+        : nextRole === 'supplier'
+          ? 'contractor@demo.com'
+          : 'receiver@demo.com'
+    );
     setPassword('Demo@123');
   };
 
@@ -52,15 +72,26 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setNotice(null);
     setLoading(true);
     try {
+      const normalizedIdentifier = email.trim();
       if (mode === 'forgot') {
-        const res = await api.auth.forgotPassword({ identifier: email, new_password: newPassword });
+        const res = await api.auth.forgotPassword({ identifier: normalizedIdentifier, new_password: newPassword });
         setNotice(res.message);
         setMode('login');
         setPassword(newPassword);
         setNewPassword('');
         return;
       }
-      const res = await api.auth.login({ identifier: email, password, role, remember_me: rememberMe });
+      const matchedDemoRole = DEMO_EMAIL_ROLE[normalizedIdentifier.toLowerCase()];
+      const effectiveRole = matchedDemoRole ?? role;
+      if (matchedDemoRole && matchedDemoRole !== role) {
+        setRole(matchedDemoRole);
+      }
+      const res = await api.auth.login({
+        identifier: normalizedIdentifier,
+        password: password.trim(),
+        role: effectiveRole,
+        remember_me: rememberMe,
+      });
       setAuthToken(res.token, rememberMe);
       onLoginSuccess(res.user);
     } catch (err) {
@@ -71,7 +102,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   };
 
   const handleDemoLogin = async (demoRole: UserRole) => {
-    const demoEmail = demoRole === 'shopkeeper' ? 'shopkeeper@demo.com' : 'receiver@demo.com';
+    const demoEmail =
+      demoRole === 'shopkeeper'
+        ? 'shopkeeper@demo.com'
+        : demoRole === 'supplier'
+          ? 'contractor@demo.com'
+          : 'receiver@demo.com';
     setRole(demoRole);
     setEmail(demoEmail);
     setPassword('Demo@123');
@@ -123,15 +159,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               variant={role === 'shopkeeper' ? 'primary' : 'glass'}
               onClick={() => selectRole('shopkeeper')}
             >
-              <Store size={14} /> {t('shopkeeper')}
+              <Store size={13} /> {t('shopkeeper')}
             </GlassButton>
             <GlassButton
               type="button"
               size="sm"
-              variant={role === 'receiver' ? 'primary' : 'glass'}
-              onClick={() => selectRole('receiver')}
+              variant={role === 'supplier' ? 'primary' : 'glass'}
+              onClick={() => selectRole('supplier')}
             >
-              <Truck size={14} /> {t('receiver')}
+              <Truck size={13} /> {t('supplierShort')}
             </GlassButton>
           </div>
         )}
@@ -224,13 +260,45 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
         {mode === 'login' && (
           <>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-              <GlassButton type="button" size="sm" variant="glass" disabled={loading} onClick={() => void handleDemoLogin('shopkeeper')}>
-                Try Demo {t('shopkeeper')}
-              </GlassButton>
-              <GlassButton type="button" size="sm" variant="glass" disabled={loading} onClick={() => void handleDemoLogin('receiver')}>
-                Try Demo {t('receiver')}
-              </GlassButton>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingTop: 4,
+                  borderTop: '1px solid var(--glass-border, rgba(148,163,184,0.2))',
+                }}
+              >
+                <span style={{ fontSize: 12.5, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+                  {t('demoLogins')}
+                </span>
+                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  Password: <code style={{ fontWeight: 700 }}>Demo@123</code>
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                <GlassButton
+                  type="button"
+                  size="sm"
+                  variant="glass"
+                  data-demo-role="shopkeeper"
+                  disabled={loading}
+                  onClick={() => void handleDemoLogin('shopkeeper')}
+                >
+                  {t('shopkeeper')}
+                </GlassButton>
+                <GlassButton
+                  type="button"
+                  size="sm"
+                  variant="glass"
+                  data-demo-role="supplier"
+                  disabled={loading}
+                  onClick={() => void handleDemoLogin('supplier')}
+                >
+                  {t('supplierShort')}
+                </GlassButton>
+              </div>
             </div>
 
             <div style={{ textAlign: 'center', fontSize: 13.5, color: 'var(--text-muted)' }}>

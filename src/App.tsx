@@ -1,22 +1,26 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Menu, Settings, Store, User, WifiOff } from 'lucide-react';
 import { api, flushOfflineQueue, getAuthToken, setAuthToken } from './api/client';
+import { FirstOpenLanguageScreen } from './components/FirstOpenLanguageScreen';
 import { GlassBadge, GlassButton, GlassPanel } from './components/GlassUI';
 import { GlobalSearchBar } from './components/GlobalSearchBar';
 import { LanguageOnboardingModal } from './components/LanguageOnboardingModal';
 import { NotificationsBell } from './components/NotificationsBell';
+import { OnboardingWizardModal } from './components/OnboardingWizardModal';
 import { Sidebar } from './components/Sidebar';
-import { LanguageProvider } from './context/LanguageContext';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import { useLiveVoice } from './hooks/useLiveVoice';
 import { ActivityLogPage } from './pages/ActivityLogPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { FindSuppliersPage } from './pages/FindSuppliersPage';
 import { ForecastingPage } from './pages/ForecastingPage';
+import { GodownsManagerPage } from './pages/GodownsManagerPage';
 import { GoodsReceivedPage } from './pages/GoodsReceivedPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { KhataInvoicesPage } from './pages/KhataInvoicesPage';
 import { LoginPage } from './pages/LoginPage';
+import { MarketplacePage } from './pages/MarketplacePage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PaymentsPage } from './pages/PaymentsPage';
 import { PredictionsPage } from './pages/PredictionsPage';
@@ -41,6 +45,7 @@ const SHOPKEEPER_TABS = new Set<NavTab>([
   'find_suppliers',
   'suppliers',
   'forecasting',
+  'marketplace',
   'purchases',
   'payments',
   'receivers',
@@ -56,6 +61,7 @@ const RECEIVER_TABS = new Set<NavTab>([
   'rec_voice',
   'rec_incoming',
   'rec_dispatch',
+  'rec_godowns',
   'rec_catalogue',
   'rec_customers',
   'rec_payments',
@@ -105,6 +111,7 @@ const AppShell: React.FC = () => {
   const [refreshTick, setRefreshTick] = useState(0);
   const [languages, setLanguages] = useState<SupportedLanguage[]>([]);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showShopWizard, setShowShopWizard] = useState(false);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [syncBanner, setSyncBanner] = useState<string | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -114,6 +121,7 @@ const AppShell: React.FC = () => {
   const profileRef = useRef<HTMLDivElement | null>(null);
 
   const { health, preferences, refreshPreferences } = useTheme();
+  const { hasSelectedLanguage, t, setLanguage } = useLanguage();
 
   const triggerRefresh = useCallback(() => {
     setRefreshTick((n) => n + 1);
@@ -151,10 +159,10 @@ const AppShell: React.FC = () => {
         setAuthUser(res.user);
         setRouteView('dashboard');
         const urlState = readRouteFromUrl(res.user.role);
-        const allowed = res.user.role === 'receiver' ? RECEIVER_TABS : SHOPKEEPER_TABS;
+        const allowed = res.user.role === 'receiver' || res.user.role === 'supplier' ? RECEIVER_TABS : SHOPKEEPER_TABS;
         const nextTab = urlState.tab && allowed.has(urlState.tab)
           ? urlState.tab
-          : res.user.role === 'receiver'
+          : res.user.role === 'receiver' || res.user.role === 'supplier'
             ? 'rec_overview'
             : 'overview';
         setActiveTab(nextTab);
@@ -191,13 +199,13 @@ const AppShell: React.FC = () => {
         return;
       }
       const urlState = readRouteFromUrl(authUser.role);
-      const allowed = authUser.role === 'receiver' ? RECEIVER_TABS : SHOPKEEPER_TABS;
+      const allowed = authUser.role === 'receiver' || authUser.role === 'supplier' ? RECEIVER_TABS : SHOPKEEPER_TABS;
       if (urlState.tab && allowed.has(urlState.tab)) {
         setActiveTab(urlState.tab);
         setInventoryPreFilter(urlState.tab === 'inventory' ? urlState.statusFilter || 'all' : undefined);
         setPurchasePreFilter(urlState.tab === 'purchases' ? urlState.statusFilter || 'all' : undefined);
       } else {
-        setActiveTab(authUser.role === 'receiver' ? 'rec_overview' : 'overview');
+        setActiveTab(authUser.role === 'receiver' || authUser.role === 'supplier' ? 'rec_overview' : 'overview');
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -270,27 +278,35 @@ const AppShell: React.FC = () => {
   useEffect(() => {
     if (
       authUser?.role === 'shopkeeper' &&
-      preferences &&
-      preferences.onboarding_completed === 'false' &&
-      !localStorage.getItem('vv_onboarding_done')
+      localStorage.getItem('vv_just_signed_up') === '1'
     ) {
-      setShowOnboarding(true);
+      localStorage.removeItem('vv_just_signed_up');
+      setShowShopWizard(true);
     }
-  }, [authUser?.role, preferences?.onboarding_completed]);
+  }, [authUser?.role]);
 
   const liveVoice = useLiveVoice(triggerRefresh, handlePrefsUpdated, {
     preferredMicId: preferences?.preferred_mic_id || undefined,
     preferredSpeakerId: preferences?.preferred_speaker_id || undefined,
     voiceOutputEnabled: preferences?.voice_output_enabled !== 'false',
     autoPlaySpeech: preferences?.auto_play_speech !== 'false',
-    spokenLanguage: preferences?.spoken_language || preferences?.default_language || 'te-IN',
+    spokenLanguage: preferences?.ui_language || preferences?.spoken_language || preferences?.default_language || 'en-IN',
     role: authUser?.role,
   });
+
+  // Strict per-account voice session isolation: never carry Shopkeeper voice history/drafts into Supplier (or vice versa)
+  const resetVoiceRef = useRef(liveVoice.resetVoiceState);
+  resetVoiceRef.current = liveVoice.resetVoiceState;
+  useEffect(() => {
+    resetVoiceRef.current();
+    setOverviewSaleDraft(null);
+    setOverviewLastReply(null);
+  }, [authUser?.id, authUser?.role]);
 
   const handleNavigate = useCallback(
     (tab: NavTab, opts?: { inventoryFilter?: string; purchaseFilter?: string }) => {
       if (!authUser) return;
-      const allowedSet = authUser.role === 'receiver' ? RECEIVER_TABS : SHOPKEEPER_TABS;
+      const allowedSet = authUser.role === 'receiver' || authUser.role === 'supplier' ? RECEIVER_TABS : SHOPKEEPER_TABS;
       if (!allowedSet.has(tab)) return;
 
       let filterVal: string | undefined;
@@ -318,6 +334,9 @@ const AppShell: React.FC = () => {
   );
 
   const handleLogout = useCallback(async () => {
+    liveVoice.resetVoiceState();
+    setOverviewSaleDraft(null);
+    setOverviewLastReply(null);
     await api.auth.logout().catch(() => undefined);
     setAuthToken(null);
     setAuthUser(null);
@@ -327,7 +346,7 @@ const AppShell: React.FC = () => {
     if (typeof window !== 'undefined') {
       window.history.replaceState({ publicRoute: 'login' }, '', '/login');
     }
-  }, []);
+  }, [liveVoice]);
 
   const handleOverviewVoiceCommand = useCallback(
     async (text: string) => {
@@ -346,24 +365,34 @@ const AppShell: React.FC = () => {
 
   const enterAuthenticatedDashboard = useCallback(
     (user: AuthUser) => {
+      liveVoice.resetVoiceState();
+      setOverviewSaleDraft(null);
+      setOverviewLastReply(null);
       setAuthUser(user);
       setRouteView('dashboard');
-      const defaultTab = user.role === 'receiver' ? 'rec_overview' : 'overview';
+      const defaultTab = user.role === 'receiver' || user.role === 'supplier' ? 'rec_overview' : 'overview';
       setActiveTab(defaultTab);
+      if (user.preferred_language && !localStorage.getItem('vv_ui_lang')) {
+        void setLanguage(user.preferred_language as Parameters<typeof setLanguage>[0]);
+      }
       if (typeof window !== 'undefined') {
         window.history.replaceState({ tab: defaultTab }, '', `/dashboard?tab=${defaultTab}`);
       }
       void refreshPreferences();
     },
-    [refreshPreferences]
+    [refreshPreferences, setLanguage]
   );
 
   if (!authChecked) {
     return (
       <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <GlassPanel style={{ padding: 28 }}>Loading...</GlassPanel>
+        <GlassPanel style={{ padding: 28 }}>{t('loading')}</GlassPanel>
       </div>
     );
+  }
+
+  if (!hasSelectedLanguage) {
+    return <FirstOpenLanguageScreen />;
   }
 
   if (!authUser) {
@@ -408,7 +437,7 @@ const AppShell: React.FC = () => {
 
       <main className="app-main" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         {/* Clean Top Utility Header (Mobile Left Drawer Trigger + Search/Title + Notifications + Profile) */}
-        <div className="no-print" style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', flexWrap: 'wrap' }}>
+        <div className="no-print lg-mobile-compact-header" style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', flexWrap: 'wrap' }}>
           <button
             type="button"
             aria-label="Open navigation menu"
@@ -418,15 +447,15 @@ const AppShell: React.FC = () => {
             <Menu size={18} />
           </button>
           {authUser.role === 'shopkeeper' ? (
-            <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+            <div style={{ flex: '1 1 200px', minWidth: 0 }}>
               <GlobalSearchBar onNavigate={(t) => handleNavigate(t)} onDataChanged={triggerRefresh} />
             </div>
           ) : (
             <GlassPanel style={{ flex: 1, padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderRadius: 22 }}>
               <span style={{ fontWeight: 700, fontSize: 14 }}>
-                {authUser.org_name} — Receiver Desk
+                {authUser.org_name}
               </span>
-              <GlassBadge tone="cyan">Role: Receiver</GlassBadge>
+              <GlassBadge tone="cyan">{authUser.role === 'supplier' ? t('contractor') : t('receiver')}</GlassBadge>
             </GlassPanel>
           )}
 
@@ -435,7 +464,7 @@ const AppShell: React.FC = () => {
               <WifiOff size={13} /> Offline (Queued)
             </GlassBadge>
           )}
-          <NotificationsBell refreshTick={refreshTick} />
+          <NotificationsBell refreshTick={refreshTick} userRole={authUser.role} onNavigate={(t) => handleNavigate(t)} />
 
           {/* Profile Menu (Header) */}
           <div ref={profileRef} style={{ position: 'relative' }}>
@@ -475,8 +504,20 @@ const AppShell: React.FC = () => {
                   </div>
                 </div>
                 <GlassBadge tone="violet" style={{ width: 'fit-content', textTransform: 'capitalize' }}>
-                  Role: {authUser.role}
+                  {t(authUser.role === 'supplier' ? 'contractor' : authUser.role)}
                 </GlassBadge>
+                {authUser.role === 'shopkeeper' && (
+                  <GlassButton
+                    size="sm"
+                    variant="glass"
+                    onClick={() => {
+                      setShowShopWizard(true);
+                      setProfileOpen(false);
+                    }}
+                  >
+                    <Store size={14} /> {t('onboardingTitle')}
+                  </GlassButton>
+                )}
                 <GlassButton
                   size="sm"
                   variant="primary"
@@ -485,7 +526,7 @@ const AppShell: React.FC = () => {
                     setProfileOpen(false);
                   }}
                 >
-                  <Settings size={14} /> Account &amp; Settings
+                  <Settings size={14} /> {t('settings')}
                 </GlassButton>
               </GlassPanel>
             )}
@@ -573,7 +614,7 @@ const AppShell: React.FC = () => {
           <SalesPage
             refreshTick={refreshTick}
             onDataChanged={triggerRefresh}
-            spokenLanguage={preferences?.spoken_language || preferences?.default_language || 'te-IN'}
+            spokenLanguage={preferences?.ui_language || preferences?.spoken_language || preferences?.default_language || 'en-IN'}
           />
         )}
 
@@ -639,6 +680,10 @@ const AppShell: React.FC = () => {
           />
         )}
 
+        {authUser.role === 'shopkeeper' && activeTab === 'marketplace' && (
+          <MarketplacePage refreshTick={refreshTick} onDataChanged={triggerRefresh} onNavigate={(t) => handleNavigate(t)} />
+        )}
+
         {authUser.role === 'shopkeeper' && activeTab === 'find_suppliers' && (
           <FindSuppliersPage refreshTick={refreshTick} onDataChanged={triggerRefresh} onNavigate={(t) => handleNavigate(t)} />
         )}
@@ -669,8 +714,8 @@ const AppShell: React.FC = () => {
           />
         )}
 
-        {/* RECEIVER PORTAL ROUTES */}
-        {authUser.role === 'receiver' && activeTab === 'rec_voice' && (
+        {/* RECEIVER & CONTRACTOR/SUPPLIER PORTAL ROUTES */}
+        {(authUser.role === 'receiver' || authUser.role === 'supplier') && activeTab === 'rec_voice' && (
           <VoiceAssistantPage
             health={health}
             preferences={preferences}
@@ -707,15 +752,19 @@ const AppShell: React.FC = () => {
           />
         )}
 
-        {authUser.role === 'receiver' && activeTab === 'rec_payments' && (
+        {(authUser.role === 'receiver' || authUser.role === 'supplier') && activeTab === 'rec_godowns' && (
+          <GodownsManagerPage refreshTick={refreshTick} onDataChanged={triggerRefresh} />
+        )}
+
+        {(authUser.role === 'receiver' || authUser.role === 'supplier') && activeTab === 'rec_payments' && (
           <PaymentsPage
-            role="receiver"
+            role={authUser.role}
             refreshTick={refreshTick}
             onDataChanged={triggerRefresh}
           />
         )}
 
-        {authUser.role === 'receiver' && activeTab !== 'settings' && activeTab !== 'rec_voice' && activeTab !== 'rec_payments' && (
+        {(authUser.role === 'receiver' || authUser.role === 'supplier') && !['settings', 'rec_voice', 'rec_payments', 'rec_godowns'].includes(activeTab) && (
           <ReceiverPortalPage
             activeTab={activeTab}
             uiLang={preferences?.ui_language || 'en-IN'}
@@ -750,6 +799,14 @@ const AppShell: React.FC = () => {
             void refreshPreferences();
             void liveVoice.switchLiveLanguage(chosenLang).catch(() => undefined);
           }}
+        />
+      )}
+
+      {showShopWizard && authUser.role === 'shopkeeper' && (
+        <OnboardingWizardModal
+          onClose={() => setShowShopWizard(false)}
+          onDataChanged={triggerRefresh}
+          onNavigate={(t) => handleNavigate(t)}
         />
       )}
     </div>

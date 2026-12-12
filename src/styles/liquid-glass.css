@@ -45,8 +45,8 @@
   --radius-card: 16px;
   --radius-pill: 9999px;
 
-  --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Noto Sans Telugu', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Inter', 'Noto Sans Telugu', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -236,18 +236,20 @@ p {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   min-height: 40px;
   border-radius: var(--radius-pill);
-  padding: 9px 18px;
+  padding: 9px 16px;
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 13.5px;
+  line-height: 1.2;
   font-weight: 600;
   cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.72);
   transition: transform 180ms ease, box-shadow 200ms ease, filter 180ms ease, background 180ms ease;
   user-select: none;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .lg-btn:disabled {
@@ -304,8 +306,10 @@ p {
 }
 
 .lg-btn-sm {
-  padding: 7px 14px;
-  font-size: 12.5px;
+  min-height: 36px;
+  padding: 7px 13px;
+  font-size: 13px;
+  line-height: 1.2;
 }
 
 .lg-btn-icon {
@@ -365,10 +369,14 @@ p {
   border-color: rgba(253, 164, 175, 0.6);
 }
 
-/* Segmented Tabs (reference image "Toast | Tabs" pill switcher) */
+/* Segmented Tabs */
 .lg-segmented {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   padding: 4px;
   border-radius: var(--radius-pill);
   background: rgba(255, 255, 255, 0.48);
@@ -377,15 +385,23 @@ p {
   gap: 4px;
 }
 
+.lg-segmented::-webkit-scrollbar {
+  display: none;
+}
+
 .lg-segmented-btn {
   border: none;
   background: transparent;
-  padding: 7px 15px;
+  min-height: 34px;
+  padding: 7px 14px;
   border-radius: var(--radius-pill);
   font-size: 13px;
+  line-height: 1.2;
   font-weight: 500;
   color: var(--text-muted);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 180ms ease;
 }
 
@@ -1014,7 +1030,22 @@ html[data-theme='dark'] .lg-badge-rose {
   .lg-btn,
   .lg-nav-item,
   .lg-segmented-btn {
-    min-height: 44px;
+    min-height: 42px;
+    font-size: 13px;
+  }
+
+  .lg-btn-sm {
+    min-height: 38px;
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+
+  .kpi-grid-4 {
+    gap: 10px;
+  }
+
+  .lg-mobile-compact-header {
+    gap: 8px !important;
   }
 
   /* Responsive Tables -> Stacked Mobile Cards on <=768px */

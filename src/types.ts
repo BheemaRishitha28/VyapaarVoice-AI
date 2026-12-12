@@ -1,4 +1,4 @@
-export type UserRole = 'shopkeeper' | 'receiver';
+export type UserRole = 'shopkeeper' | 'supplier' | 'receiver';
 
 export interface AuthUser {
   id: string;
@@ -9,6 +9,7 @@ export interface AuthUser {
   supplier_id: string | null;
   phone?: string;
   address?: string;
+  preferred_language?: string;
 }
 
 export type NavTab =
@@ -18,6 +19,7 @@ export type NavTab =
   | 'sales'
   | 'forecasting'
   | 'predictions'
+  | 'marketplace'
   | 'find_suppliers'
   | 'suppliers'
   | 'purchases'
@@ -33,6 +35,7 @@ export type NavTab =
   | 'rec_voice'
   | 'rec_incoming'
   | 'rec_dispatch'
+  | 'rec_godowns'
   | 'rec_catalogue'
   | 'rec_customers'
   | 'rec_payments'
@@ -413,10 +416,12 @@ export interface OverviewData {
     demoInventoryCount: number;
     liveInventoryCount: number;
     expiringCount?: number;
+    alertingExpiryCount?: number;
     receiversCount?: number;
     goodsReceivedCount?: number;
   };
   lowStockItems: InventoryItem[];
+  expiringAlerts?: ProductBatchRecord[];
   pendingRequests: PurchaseRequest[];
   recentCompletedOrders: PurchaseRequest[];
   recentActivity: ActivityEntry[];
@@ -879,4 +884,151 @@ export interface StockMovementRecord {
   related_id: string;
   notes: string;
   created_at: string;
+}
+
+export interface ShopBranch {
+  id: string;
+  branch_name: string;
+  shop_type: string;
+  address_line: string;
+  city: string;
+  district: string;
+  state: string;
+  pin_code: string;
+  phone: string;
+  gstin: string;
+  fssai_licence: string;
+  business_hours: string;
+  is_default: number;
+}
+
+export interface WholesaleLocation {
+  id: string;
+  supplier_id: string;
+  location_name: string;
+  location_type: string;
+  address_line: string;
+  city: string;
+  district: string;
+  state: string;
+  pin_code: string;
+  contact_person: string;
+  phone: string;
+  operating_hours: string;
+  delivery_coverage: string;
+  delivery_charge: number;
+  est_delivery_time: string;
+  stockItems?: Array<Record<string, unknown>>;
+}
+
+export interface ContractorSummary extends SupplierRecord {
+  owner_name?: string;
+  business_type?: string;
+  description?: string;
+  gstin?: string;
+  fssai_licence?: string;
+  verification_status?: string;
+  operating_hours?: string;
+  delivery_coverage?: string;
+  return_policy?: string;
+  payment_terms?: string;
+  cancellation_policy?: string;
+  city?: string;
+  district?: string;
+  state?: string;
+  pin_code?: string;
+  locations?: WholesaleLocation[];
+  location_count?: number;
+  product_count?: number;
+  platform_order_count?: number;
+  connection_status?: string | null;
+  is_favourite?: boolean;
+}
+
+export interface MarketplaceListing {
+  id: string;
+  supplier_id: string;
+  inventory_id: string;
+  brand: string;
+  product_name: string;
+  variant: string;
+  pack_size: string;
+  unit: string;
+  moq: number;
+  purchase_rate: number;
+  mrp: number | null;
+  available_stock: number;
+  supplier_name: string;
+  verification_status: string;
+  godown_name: string;
+  godown_city: string;
+  godown_pin: string;
+  calc_delivery_charge: number;
+  calc_delivery_time: string;
+  total_cost_estimate: number;
+  offer_text?: string;
+  inv_category?: string;
+  return_policy?: string;
+}
+
+export interface ExpiryRuleRecord {
+  category_key: string;
+  label: string;
+  alert_days_before: number;
+}
+
+export interface ProductBatchRecord {
+  id: string;
+  inventory_id: string;
+  batch_number: string;
+  brand: string;
+  item_name: string;
+  unit: string;
+  category: string;
+  quantity: number;
+  remaining_qty: number;
+  purchase_date: string;
+  expiry_date: string;
+  expiry_time?: string;
+  expiry_at?: string;
+  purchase_price: number | null;
+  selling_price: number | null;
+  supplier_name: string;
+  status: string;
+  days_left: number | null;
+  hours_left?: number | null;
+  is_expired: boolean;
+  alert_days_before?: number;
+  category_rule_label?: string;
+  is_within_alert_window?: boolean;
+  alert_trigger_at?: string | null;
+  value_at_risk: number | null;
+}
+
+export interface BatchSummary {
+  expiredCount: number;
+  alertingNowCount?: number;
+  within1Day: number;
+  within3Days: number;
+  within7Days: number;
+  within15Days: number;
+  within30Days: number;
+  totalValueAtRisk: number;
+  rules?: ExpiryRuleRecord[];
+}
+
+export interface DailyBusinessSummary {
+  date: string;
+  totalSales: number;
+  billCount: number;
+  unitsSold: number;
+  cashCollections: number;
+  upiCollections: number;
+  pendingPayments: number;
+  estimatedGrossProfit: number | null;
+  fastMovingProducts: Array<{ brand: string; item_name: string; qty: number; unit: string; revenue: number }>;
+  lowStockCount: number;
+  expiringSoonCount: number;
+  expiredCount: number;
+  pendingOrdersCount: number;
 }

@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import type { NextFunction, Request, Response } from 'express';
 import { db, getSetting, setSetting } from './db.js';
 
-export type UserRole = 'shopkeeper' | 'receiver';
+export type UserRole = 'shopkeeper' | 'supplier' | 'receiver';
 
 export interface AuthUser {
   id: string;
@@ -14,6 +14,7 @@ export interface AuthUser {
   supplier_id: string | null;
   phone?: string;
   address?: string;
+  preferred_language?: string;
 }
 
 declare global {
@@ -102,7 +103,7 @@ export function verifySessionToken(token: string): AuthUser | null {
   if (!sess || Date.parse(sess.expires_at) < Date.now()) return null;
 
   const user = db
-    .prepare('SELECT id, email, role, display_name, org_name, supplier_id, phone, address FROM users WHERE id = ?')
+    .prepare('SELECT id, email, role, display_name, org_name, supplier_id, phone, address, preferred_language FROM users WHERE id = ?')
     .get(sess.user_id) as AuthUser | undefined;
   return user || null;
 }

@@ -2,14 +2,16 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Bell, CheckCheck } from 'lucide-react';
 import { api } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
-import type { NotificationItem } from '../types';
+import type { NavTab, NotificationItem, UserRole } from '../types';
 import { GlassBadge, GlassButton, GlassPanel } from './GlassUI';
 
 interface NotificationsBellProps {
   refreshTick: number;
+  userRole?: UserRole;
+  onNavigate?: (tab: NavTab) => void;
 }
 
-export const NotificationsBell: React.FC<NotificationsBellProps> = ({ refreshTick }) => {
+export const NotificationsBell: React.FC<NotificationsBellProps> = ({ refreshTick, userRole = 'shopkeeper', onNavigate }) => {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
@@ -126,6 +128,20 @@ export const NotificationsBell: React.FC<NotificationsBellProps> = ({ refreshTic
                 type="button"
                 onClick={() => {
                   if (n.is_read === 0) void api.markNotificationRead(n.id).then(load);
+                  if (onNavigate) {
+                    const ev = String(n.event_type || '');
+                    if (userRole !== 'shopkeeper') {
+                      if (ev.includes('payment')) onNavigate('rec_payments');
+                      else if (ev.includes('connection')) onNavigate('rec_godowns');
+                      else onNavigate('rec_incoming');
+                    } else {
+                      if (ev.includes('stock') || ev.includes('expir')) onNavigate('inventory');
+                      else if (ev.includes('payment')) onNavigate('payments');
+                      else if (ev.includes('connection')) onNavigate('suppliers');
+                      else onNavigate('purchases');
+                    }
+                    setOpen(false);
+                  }
                 }}
                 className="lg-subpanel"
                 style={{

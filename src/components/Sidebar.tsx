@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   BarChart3,
+  Building2,
   ClipboardList,
   CreditCard,
   LayoutDashboard,
@@ -51,6 +52,7 @@ const RECEIVER_ITEMS: Array<{ id: NavTab; icon: React.ComponentType<{ size?: num
   { id: 'rec_voice', icon: Mic },
   { id: 'rec_incoming', icon: Send },
   { id: 'rec_dispatch', icon: Truck },
+  { id: 'rec_godowns', icon: Building2 },
   { id: 'rec_catalogue', icon: Package },
   { id: 'rec_customers', icon: Store },
   { id: 'rec_payments', icon: CreditCard },
@@ -71,7 +73,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { t } = useLanguage();
   const [tabletCollapsed, setTabletCollapsed] = useState(true);
-  const navItems = userRole === 'receiver' ? RECEIVER_ITEMS : SHOPKEEPER_ITEMS;
+  const navItems = userRole === 'receiver' || userRole === 'supplier' ? RECEIVER_ITEMS : SHOPKEEPER_ITEMS;
+
+  const navLabel = (id: NavTab) => (id === 'rec_godowns' ? t('godowns') : t(id));
 
   const renderNavItems = (closeAfterClick = false) => (
     <nav className="lg-nav-list" aria-label="Left Sidebar Navigation">
@@ -82,7 +86,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             key={item.id}
             type="button"
-            title={t(item.id)}
+            title={navLabel(item.id)}
             className={`lg-nav-item ${isActive ? 'active' : ''}`}
             onClick={() => {
               onSelect(item.id);
@@ -90,7 +94,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }}
           >
             <Icon size={17} />
-            <span className={closeAfterClick ? undefined : 'lg-sidebar-label'}>{t(item.id)}</span>
+            <span className={closeAfterClick ? undefined : 'lg-sidebar-label'}>{navLabel(item.id)}</span>
             {item.id === 'voice' && liveActive && (
               <span className={closeAfterClick ? undefined : 'lg-sidebar-label'} style={{ marginLeft: 'auto' }}>
                 <StatusDot color="#10b981" pulse />
@@ -160,7 +164,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   VyapaarVoice AI
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
-                  {userRole === 'receiver' ? t('receiver') : t('shopkeeper')}
+                  {userRole === 'supplier' ? t('contractor') : userRole === 'receiver' ? t('receiver') : t('shopkeeper')}
                 </div>
               </div>
             </div>
