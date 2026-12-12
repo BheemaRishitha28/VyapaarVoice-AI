@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SEED_BRANDS, SEED_PRODUCTS, SEED_SUPPLIERS } from './seedCatalog.js';
-import { initEcosystemSchema } from './ecosystem.js';
+import { initEcosystemSchema, updateEcosystemDb } from './ecosystem.js';
 
 export const eventBus = new EventEmitter();
 eventBus.setMaxListeners(50);
@@ -36,10 +36,28 @@ if (!fs.existsSync(DATA_DIR)) {
 }
 
 export const DB_PATH = path.join(DATA_DIR, 'vyapaarvoice.db');
-export const db = new DatabaseSync(DB_PATH);
+export let db = new DatabaseSync(DB_PATH);
 
 db.exec(isServerlessRuntime ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
+
+export function reloadDatabaseFromDisk(): void {
+  try {
+    db.close();
+  } catch {
+    // Ignore if already closed
+  }
+  db = new DatabaseSync(DB_PATH);
+  db.exec(isServerlessRuntime ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS revoked_tokens (
+      token_hash TEXT PRIMARY KEY,
+      revoked_at TEXT NOT NULL
+    );
+  `);
+  updateEcosystemDb(db);
+}
 
 export function ensureColumn(table: string, column: string, definition: string): void {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
@@ -283,6 +301,11 @@ export function initDatabase(): void {
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS revoked_tokens (
+      token_hash TEXT PRIMARY KEY,
+      revoked_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS sales_log (

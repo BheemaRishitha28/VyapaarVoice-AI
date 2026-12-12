@@ -97,14 +97,24 @@ export function verifySessionToken(token: string): AuthUser | null {
   if (!payload.exp || Date.now() > payload.exp) return null;
 
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  try {
+    const revoked = db
+      .prepare('SELECT token_hash FROM revoked_tokens WHERE token_hash = ?')
+      .get(tokenHash) as { token_hash: string } | undefined;
+    if (revoked) return null;
+  } catch {
+    // Ignore if table does not exist on older snapshot
+  }
+
   const sess = db
     .prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?')
     .get(tokenHash) as { user_id: string; expires_at: string } | undefined;
-  if (!sess || Date.parse(sess.expires_at) < Date.now()) return null;
+  if (sess && Date.parse(sess.expires_at) < Date.now()) return null;
 
+  const userId = sess?.user_id || payload.sub;
   const user = db
     .prepare('SELECT id, email, role, display_name, org_name, supplier_id, phone, address, preferred_language FROM users WHERE id = ?')
-    .get(sess.user_id) as AuthUser | undefined;
+    .get(userId) as AuthUser | undefined;
   return user || null;
 }
 
@@ -112,6 +122,14 @@ export function revokeSessionToken(token: string): void {
   if (!token) return;
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
   db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  try {
+    db.prepare('INSERT OR IGNORE INTO revoked_tokens (token_hash, revoked_at) VALUES (?, ?)').run(
+      tokenHash,
+      new Date().toISOString()
+    );
+  } catch {
+    // Ignore if table does not exist on older snapshot
+  }
 }
 
 export function extractBearerOrQueryToken(req: Request): string {

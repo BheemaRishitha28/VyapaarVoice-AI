@@ -27,6 +27,12 @@ function requireDeps(): EcosystemDeps {
   return depsRef;
 }
 
+export function updateEcosystemDb(nextDb: DatabaseSync): void {
+  if (depsRef) {
+    depsRef.db = nextDb;
+  }
+}
+
 export function initEcosystemSchema(deps: EcosystemDeps): void {
   depsRef = deps;
   const { db, ensureColumn, hashSeedPassword } = deps;

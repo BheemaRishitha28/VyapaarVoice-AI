@@ -21,8 +21,14 @@ type SlsHandler = (
   isBase64Encoded?: boolean;
 }>;
 
-let bootPromise: Promise<{ slsHandler: SlsHandler; persistDb: () => Promise<void> }> | null = null;
+let bootPromise: Promise<{
+  slsHandler: SlsHandler;
+  syncDbFromBlobs: () => Promise<void>;
+  persistDb: () => Promise<void>;
+}> | null = null;
 let persistQueue: Promise<void> = Promise.resolve();
+let dbSyncQueue: Promise<void> = Promise.resolve();
+let lastBlobEtag: string | undefined;
 
 function getDbStore() {
   try {
@@ -32,7 +38,11 @@ function getDbStore() {
   }
 }
 
-async function ensureBooted(): Promise<{ slsHandler: SlsHandler; persistDb: () => Promise<void> }> {
+async function ensureBooted(): Promise<{
+  slsHandler: SlsHandler;
+  syncDbFromBlobs: () => Promise<void>;
+  persistDb: () => Promise<void>;
+}> {
   if (bootPromise) return bootPromise;
   bootPromise = (async () => {
     process.env.VYAPAAR_DATA_DIR = TMP_DATA_DIR;
@@ -44,9 +54,13 @@ async function ensureBooted(): Promise<{ slsHandler: SlsHandler; persistDb: () =
     let hadExistingBlob = false;
     if (store && !fs.existsSync(TMP_DB_PATH)) {
       try {
-        const existing = await store.get(BLOB_KEY, { type: 'arrayBuffer' });
-        if (existing && existing.byteLength > 0) {
-          fs.writeFileSync(TMP_DB_PATH, Buffer.from(existing));
+        const existing = await store.getWithMetadata(BLOB_KEY, {
+          type: 'arrayBuffer',
+          consistency: 'strong',
+        });
+        if (existing && existing.data && existing.data.byteLength > 0) {
+          fs.writeFileSync(TMP_DB_PATH, Buffer.from(existing.data));
+          lastBlobEtag = existing.etag;
           hadExistingBlob = true;
         }
       } catch {
@@ -56,10 +70,36 @@ async function ensureBooted(): Promise<{ slsHandler: SlsHandler; persistDb: () =
       hadExistingBlob = true;
     }
 
-    const { app } = await import('../../server/index.js');
+    const [{ app }, { reloadDatabaseFromDisk }] = await Promise.all([
+      import('../../server/index.js'),
+      import('../../server/db.js'),
+    ]);
     const slsHandler = serverless(app, {
       binary: ['audio/*', 'image/*', 'application/octet-stream'],
     }) as unknown as SlsHandler;
+
+    const syncDbFromBlobs = async () => {
+      if (!store) return;
+      await dbSyncQueue.catch(() => undefined);
+      const run = (async () => {
+        try {
+          const entry = await store.getWithMetadata(BLOB_KEY, {
+            type: 'arrayBuffer',
+            consistency: 'strong',
+            ...(lastBlobEtag ? { etag: lastBlobEtag } : {}),
+          });
+          if (entry && entry.data && entry.data.byteLength > 0 && entry.etag !== lastBlobEtag) {
+            fs.writeFileSync(TMP_DB_PATH, Buffer.from(entry.data));
+            lastBlobEtag = entry.etag;
+            reloadDatabaseFromDisk();
+          }
+        } catch {
+          // Keep current local DB snapshot if Blobs conditional read hits transient error
+        }
+      })();
+      dbSyncQueue = run;
+      await run;
+    };
 
     const persistDb = async () => {
       if (!store || !fs.existsSync(TMP_DB_PATH)) return;
@@ -68,7 +108,10 @@ async function ensureBooted(): Promise<{ slsHandler: SlsHandler; persistDb: () =
           try {
             const buf = fs.readFileSync(TMP_DB_PATH);
             const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-            await store.set(BLOB_KEY, ab);
+            const writeRes = await store.set(BLOB_KEY, ab);
+            if (writeRes?.etag) {
+              lastBlobEtag = writeRes.etag;
+            }
           } catch {
             // Avoid failing API response if Blobs write hits transient error
           }
@@ -81,14 +124,15 @@ async function ensureBooted(): Promise<{ slsHandler: SlsHandler; persistDb: () =
       await persistDb();
     }
 
-    return { slsHandler, persistDb };
+    return { slsHandler, syncDbFromBlobs, persistDb };
   })();
 
   return bootPromise;
 }
 
 export default async (req: Request, context: Context): Promise<Response> => {
-  const { slsHandler, persistDb } = await ensureBooted();
+  const { slsHandler, syncDbFromBlobs, persistDb } = await ensureBooted();
+  await syncDbFromBlobs();
   const url = new URL(req.url);
   const method = req.method.toUpperCase();
   const hasBody = method !== 'GET' && method !== 'HEAD';
